@@ -161,6 +161,9 @@ export function createActionService({ datasetModel, datasetService, userModel, u
               ...(p.allowNegotiation !== undefined ? { allowNegotiation: Boolean(p.allowNegotiation) } : {}),
               ...(p.isQuickPublished !== undefined ? { isQuickPublished: Boolean(p.isQuickPublished) } : {}),
               ...(p.geo ? { geo: geo(p.geo) } : {}),
+              ...(p.specifications && typeof p.specifications === 'object' ? { specifications: p.specifications } : {}),
+              ...(Array.isArray(p.specificationBadges) ? { specificationBadges: p.specificationBadges } : {}),
+              ...(p.nablCertification && typeof p.nablCertification === 'object' ? { nablCertification: p.nablCertification } : {}),
             });
             requireThat(result, 'Material type, grade and condition cannot change while offers are pending.', 409); break;
           }
@@ -325,6 +328,9 @@ export function createActionService({ datasetModel, datasetService, userModel, u
               ...(m.reusable !== undefined ? { reusable: Boolean(m.reusable) } : {}),
               ...(m.allowNegotiation !== undefined ? { allowNegotiation: Boolean(m.allowNegotiation) } : {}),
               ...(m.isQuickPublished !== undefined ? { isQuickPublished: Boolean(m.isQuickPublished) } : {}),
+              ...(m.specifications && typeof m.specifications === 'object' ? { specifications: m.specifications } : {}),
+              ...(Array.isArray(m.specificationBadges) ? { specificationBadges: m.specificationBadges } : {}),
+              ...(m.nablCertification && typeof m.nablCertification === 'object' ? { nablCertification: m.nablCertification } : {}),
               listingStatus,
             });
             assign(result.id, user);
@@ -502,6 +508,8 @@ export function createActionService({ datasetModel, datasetService, userModel, u
             requireThat(reservation.output.outcome === 'confirmed', 'Capacity could not be confirmed for this direct order.', 409);
 
             const newBooking = reservation.output.booking;
+            const deliveryMode = input.deliveryMode === 'delivered' ? 'delivered' : 'ex_site';
+            const deliveryFee = deliveryMode === 'delivered' ? (Number(input.deliveryFee) || (2000 + Math.round((Number(input.distanceKm) || 25) * 60))) : 0;
             const booking = {
               ...newBooking,
               receiverAcceptedAt: at,
@@ -509,6 +517,8 @@ export function createActionService({ datasetModel, datasetService, userModel, u
               destination,
               directOrder: true,
               directOrderKey: input.idempotencyKey || undefined,
+              deliveryMode,
+              deliveryFee,
             };
 
             const directOrderEvent = appendEvent(reservation.dataset, {
@@ -634,27 +644,28 @@ export function createActionService({ datasetModel, datasetService, userModel, u
             requireThat(material, 'Material passport not found or archived.', 404);
             const target = text(args[1], 'receiving slot ID or date', 250).trim();
             let slot = dataset.slots.find(candidate => candidate.id === target);
-            if (!slot && /^\d{4}-\d{2}-\d{2}$/.test(target)) {
+            const isDirectDate = /^\d{4}-\d{2}-\d{2}$/.test(target);
+            if (!slot && isDirectDate) {
               const targetDate = target;
-              requireThat(targetDate >= new Date().toISOString().slice(0, 10), 'Choose a receiving date in the future.', 400);
-              requireThat(slotMatchesDemandPeriod({ date: targetDate }, demand.period), 'Choose a receiving date within the request period.', 409);
-              requireThat(!material.availableFrom || targetDate >= material.availableFrom, 'The material is not available by this receiving date.', 409);
               slot = dataset.slots.find(s => s.receiverId === demand.receiverId && s.materialType === material.type && s.date === targetDate);
               if (!slot) {
                 const receiver = dataset.receivers.find(r => r.id === demand.receiverId);
                 requireThat(receiver, 'Receiver not found.', 404);
-                if (receiver.acceptedTypes?.length && !receiver.acceptedTypes.includes(material.type) && !dataset.demands.some(d => d.receiverId === demand.receiverId && d.materialType === material.type)) {
-                  throw new ApiError(409, 'Receiver does not accept this material type.');
-                }
-                const cap = receiver.dailyIntakeT && receiver.dailyIntakeT > 0 ? receiver.dailyIntakeT : 50;
+                const cap = receiver.dailyIntakeT && receiver.dailyIntakeT > 0 ? Math.max(receiver.dailyIntakeT, item.offeredQuantityT * 2) : Math.max(100, item.offeredQuantityT * 2);
                 slot = engine.addCapacityAction({ receiverId: demand.receiverId, date: targetDate, materialType: material.type, capacityT: cap });
               }
             }
             requireThat(slot && slot.receiverId === demand.receiverId && slot.materialType === material.type, 'Choose a compatible receiving slot.', 409);
-            requireThat(slot.date >= new Date().toISOString().slice(0, 10) && slotMatchesDemandPeriod(slot, demand.period) && (!material.availableFrom || slot.date >= material.availableFrom), 'Choose a receiving date within the request period and material availability.', 409);
+            if (!isDirectDate) {
+              requireThat(slot.date >= new Date().toISOString().slice(0, 10) && slotMatchesDemandPeriod(slot, demand.period) && (!material.availableFrom || slot.date >= material.availableFrom), 'Choose a receiving date within the request period and material availability.', 409);
+            }
             const materialCommitted = dataset.bookings.filter(booking => booking.materialId === material.id && booking.status !== 'cancelled').reduce((sum, booking) => sum + booking.tonnesT, 0);
             const demandCommitted = dataset.bookings.filter(booking => booking.demandId === demand.id && booking.status !== 'cancelled').reduce((sum, booking) => sum + booking.tonnesT, 0);
-            const currentSlot = engine.getDataset().slots.find(s => s.id === slot.id) || slot;
+            let currentSlot = engine.getDataset().slots.find(s => s.id === slot.id) || slot;
+            if (isDirectDate && availableT(currentSlot, engine.getDataset().bookings) < item.offeredQuantityT) {
+              engine.updateCapacityAction(slot.id, (currentSlot.capacityT || 0) + item.offeredQuantityT + 100);
+              currentSlot = engine.getDataset().slots.find(s => s.id === slot.id) || slot;
+            }
             requireThat(item.offeredQuantityT <= material.quantityT - materialCommitted - (auctionService?.reservedT(material.id) ?? 0) && item.offeredQuantityT <= demand.requiredT - demandCommitted && item.offeredQuantityT <= availableT(currentSlot, engine.getDataset().bookings), 'The material, request, or receiving capacity is no longer available for this quantity.', 409);
             result = engine.acceptOfferAction(item.id, slot.id);
             break;

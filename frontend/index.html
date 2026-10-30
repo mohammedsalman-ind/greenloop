@@ -8,11 +8,19 @@
       name="description"
       content="GreenLoop — the circular material recovery platform for construction and demolition. Survey materials, match receivers, reserve capacity, and verify every recovered tonne."
     />
-    <meta name="theme-color" content="#141613" />
+    <meta name="theme-color" content="#164b2d" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <title>GreenLoop — Circular Construction Material Recovery</title>
   </head>
   <body class="dark:bg-gray-900">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('/sw.js').catch(() => {});
+        });
+      }
+    </script>
   </body>
 </html>

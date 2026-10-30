@@ -27,7 +27,18 @@ export default function ProviderSmartChatbot({
   const [inputMessage, setInputMessage] = useState(initialPrompt || "");
   const [messages, setMessages] = useState<ProviderAssistantMessage[]>(() => {
     const greeting = generateProviderAssistantResponse("hello", dataset, user ? { id: user.id, name: user.name, email: user.email } : undefined);
-    return [greeting];
+    return [
+      {
+        ...greeting,
+        text: `Namaste${user?.name ? ` ${user.name}` : ""}! I am GreenLoop's AI Circular Assistant.\n\nYou can chat in **English**, **Hindi**, or natural **Hinglish** (e.g. *"Bhai 15 ton concrete aggregate chahiye Okhla ke paas"* or ask *"Current North India TMT scrap rate kya hai?"*).\n\nHow can I help you today?`,
+        quickReplies: [
+          "Bhai 15 ton concrete aggregate chahiye Okhla ke paas",
+          "Current North India TMT scrap rate: Mandi Gobindgarh",
+          "List 20 tonnes Grade A Straight Steel Rebar",
+          "Check active buyer demands near Delhi",
+        ],
+      },
+    ];
   });
   const [isProcessing, setIsProcessing] = useState(false);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
@@ -39,8 +50,8 @@ export default function ProviderSmartChatbot({
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isProcessing]);
 
-  // Handle sending a message
-  const handleSendMessage = (textToSend?: string) => {
+  // Handle sending a message with direct Gemini / AI Chat endpoint support
+  const handleSendMessage = async (textToSend?: string) => {
     const text = (textToSend || inputMessage).trim();
     if (!text || isProcessing) return;
 
@@ -55,15 +66,49 @@ export default function ProviderSmartChatbot({
     setInputMessage("");
     setIsProcessing(true);
 
-    setTimeout(() => {
-      const response = generateProviderAssistantResponse(
-        text,
-        dataset,
-        user ? { id: user.id, name: user.name, email: user.email } : undefined
-      );
-      setMessages((prev) => [...prev, response]);
-      setIsProcessing(false);
-    }, 250);
+    try {
+      // First attempt direct Gemini / AI Chat endpoint
+      const res = await fetch("/api/ai/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: text,
+          dataset: {
+            materials: dataset.materials,
+            providerListings: dataset.providerListings,
+            demands: dataset.demands,
+            projects: dataset.projects,
+          },
+          datasetSummary: (dataset.providerListings || []).slice(0, 15).map((l) => ({
+            id: l.materialId,
+            name: l.name,
+            type: l.materialType,
+            availableT: l.availableT,
+            pricePerT: l.pricePerT,
+            location: l.location,
+          })),
+          user: user ? { id: user.id, name: user.name, email: user.email } : undefined,
+        }),
+      });
+
+      if (res.ok) {
+        const aiMessage: ProviderAssistantMessage = await res.json();
+        setMessages((prev) => [...prev, aiMessage]);
+        setIsProcessing(false);
+        return;
+      }
+    } catch {
+      // Fallback cleanly to local deterministic multilingual engine
+    }
+
+    // Local engine fallback
+    const response = generateProviderAssistantResponse(
+      text,
+      dataset,
+      user ? { id: user.id, name: user.name, email: user.email } : undefined
+    );
+    setMessages((prev) => [...prev, response]);
+    setIsProcessing(false);
   };
 
   // Execute direct listing creation from card
@@ -412,6 +457,112 @@ export default function ProviderSmartChatbot({
                         </Link>
                       </div>
                     ))}
+                  </div>
+                )}
+
+                {/* 5. Matching Listings Cards (Interactive Clickable Results for Hinglish/English queries) */}
+                {msg.card.type === "matching_listings" && msg.card.matchingListings && (
+                  <div className="space-y-2.5">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
+                      📦 Matching Local Stock in Yard ({msg.card.matchingListings.length} found)
+                    </span>
+                    {msg.card.matchingListings.map((item) => (
+                      <div
+                        key={item.id}
+                        className="rounded-xl border border-emerald-500/30 bg-white p-3.5 shadow-xs transition-all hover:border-emerald-600 dark:border-steel-800 dark:bg-[#16251c]"
+                      >
+                        <div className="flex items-start justify-between gap-2 border-b border-steel-100 pb-2 dark:border-steel-800">
+                          <div>
+                            <h4 className="font-archivo text-xs font-bold text-ink-900 dark:text-white">
+                              {item.name}
+                            </h4>
+                            <p className="text-[11px] text-steel-500 dark:text-steel-400">
+                              📍 {item.location} · {item.projectName}
+                            </p>
+                          </div>
+                          <span className="shrink-0 font-archivo text-xs font-extrabold text-emerald-700 dark:text-emerald-400">
+                            {item.pricePerT ? `₹${item.pricePerT.toLocaleString("en-IN")}/t` : "Price on Request"}
+                          </span>
+                        </div>
+
+                        <div className="my-2 flex items-center justify-between text-[11px]">
+                          <span className="rounded-md bg-steel-100 px-2 py-0.5 font-semibold text-steel-700 dark:bg-steel-800 dark:text-steel-300">
+                            Available: {item.quantityT} tonnes
+                          </span>
+                          <span className="rounded-md bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                            Grade {item.grade || "A"} · {item.condition}
+                          </span>
+                        </div>
+
+                        <div className="mt-2.5 flex items-center gap-2">
+                          <Link
+                            to={`/app/passport/${item.id}`}
+                            className="flex-1 rounded-lg border border-steel-300 bg-white py-1.5 text-center text-[11px] font-bold text-steel-700 shadow-2xs hover:bg-steel-50 dark:border-steel-700 dark:bg-[#111e16] dark:text-white"
+                          >
+                            View Passport →
+                          </Link>
+                          <Link
+                            to={`/app/receiver/providers?passport=${item.id}`}
+                            className="flex-1 rounded-lg bg-[#1a3827] py-1.5 text-center text-[11px] font-bold uppercase tracking-wider text-white shadow-2xs hover:bg-[#254f38] dark:bg-[#1f422e]"
+                          >
+                            Request Stock ⚡
+                          </Link>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* 6. Live Mandi Gobindgarh Scrap Intelligence Card */}
+                {msg.card.type === "mandi_price_card" && msg.card.mandiAdvice && (
+                  <div className="rounded-xl border border-emerald-400/30 bg-gradient-to-br from-[#0c1e13] via-[#122c1d] to-[#1a3f29] p-4 text-white shadow-md">
+                    <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="size-2 rounded-full bg-emerald-400 animate-ping" />
+                        <span className="font-archivo text-xs font-bold text-emerald-300">
+                          {msg.card.mandiAdvice.mandiIndex.mandiName}
+                        </span>
+                      </div>
+                      <span className="rounded-full bg-emerald-400/20 px-2 py-0.5 text-[10px] font-mono font-bold text-emerald-300">
+                        Spot: ₹{msg.card.mandiAdvice.mandiIndex.spotRateKg.toFixed(2)}/kg
+                      </span>
+                    </div>
+
+                    <div className="my-3 rounded-lg bg-black/40 p-2.5 text-xs text-emerald-100 border border-emerald-500/20 leading-relaxed">
+                      &ldquo;{msg.card.mandiAdvice.synthesisQuote}&rdquo;
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div className="rounded-lg bg-white/5 p-2">
+                        <span className="text-[10px] text-white/60 uppercase">Mandi Scrap Floor</span>
+                        <p className="font-archivo text-sm font-bold text-red-300">
+                          ₹{msg.card.mandiAdvice.scrapFloorRatePerT.toLocaleString("en-IN")}/t
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-emerald-900/60 p-2 border border-emerald-400/30">
+                        <span className="text-[10px] text-emerald-300 uppercase">Direct Reuse Target</span>
+                        <p className="font-archivo text-sm font-extrabold text-[#00e599]">
+                          ₹{msg.card.mandiAdvice.fairAskingPriceRange.minPricePerT.toLocaleString("en-IN")} – ₹{msg.card.mandiAdvice.fairAskingPriceRange.maxPricePerT.toLocaleString("en-IN")}/t
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleCreateListing({
+                          materialType: "steel",
+                          name: "Grade A Straight Steel Rebar",
+                          quantityT: msg.card!.mandiAdvice!.quantityT,
+                          pricePerT: msg.card!.mandiAdvice!.fairAskingPriceRange.optimalPricePerT,
+                          grade: "A",
+                          condition: "good",
+                        })}
+                        className="w-full rounded-lg bg-[#00e599] py-1.5 text-center text-[11px] font-bold uppercase tracking-wider text-[#0c1811] hover:bg-[#1affaa]"
+                      >
+                        List at Recommended ₹{msg.card.mandiAdvice.fairAskingPriceRange.optimalPricePerT.toLocaleString("en-IN")}/t
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>

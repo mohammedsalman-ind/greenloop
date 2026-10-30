@@ -11,8 +11,19 @@ import Button from "@/components/ui/button/Button";
 import LandedCostCard from "@/components/greenloop/LandedCostCard";
 import { Modal } from "@/components/ui/modal";
 import { MaterialCoverImage } from "@/components/greenloop/MaterialCoverImage";
+import { PlatformValueShieldBanner } from "@/components/greenloop/PlatformValueShieldBanner";
+import LiveDealBar from "@/components/greenloop/LiveDealBar";
 
 type ActiveTab = "conversation" | "offer_terms" | "material_details" | "documents" | "activity";
+
+
+function cleanNumberInput(val: string): string {
+  if (!val) return "";
+  if (val.length > 1 && val.startsWith("0") && val[1] !== ".") {
+    return val.replace(/^0+/, "") || "0";
+  }
+  return val;
+}
 
 export default function NegotiationPage() {
   const { t } = useTranslation();
@@ -60,7 +71,7 @@ export default function NegotiationPage() {
         status: "awaiting_receiver_approval" as const,
         quantityT: currentQuantity,
         pricePerT: currentPrice,
-        destination: demand.location || "Receiving facility",
+        destination: demand?.location || "Receiving facility",
         slotId: "unscheduled",
         createdAt: offer.createdAt || new Date().toISOString(),
         providerApprovedAt: offer.createdAt || new Date().toISOString(),
@@ -109,12 +120,57 @@ export default function NegotiationPage() {
 
   // Offer creation / counteroffer modal state
   const [showOfferModal, setShowOfferModal] = useState(false);
+  const [isLockingDeal, setIsLockingDeal] = useState(false);
+
+  // 1-Click Accept & Lock Deal
+  const handleAcceptAndLockDeal = async () => {
+    if (isLockingDeal || isApproving) return;
+    setIsLockingDeal(true);
+    try {
+      if (proposal) {
+        const result = await approveFinalTermsAction(offerId, proposal.id);
+        if (result?.capacityIssue) {
+          setNotice({ text: result.capacityIssue, type: "error" });
+        } else {
+          await sendNegotiationMessageAction(
+            offerId,
+            `🎉 Deal Accepted & Locked! Rate: ₹${currentPrice.toLocaleString("en-IN")}/t for ${currentQuantity} tonnes.`
+          );
+          setNotice({
+            text: "🎉 Deal locked instantly in 1 click! Order confirmed.",
+            type: "success",
+          });
+        }
+      } else {
+        const ok = await acceptOfferAction(offerId);
+        if (ok) {
+          await sendNegotiationMessageAction(
+            offerId,
+            `🎉 Deal Accepted & Locked! Rate: ₹${currentPrice.toLocaleString("en-IN")}/t for ${currentQuantity} tonnes.`
+          );
+          setNotice({
+            text: "🎉 Deal locked instantly in 1 click! Order confirmed.",
+            type: "success",
+          });
+        }
+      }
+    } catch (err: unknown) {
+      setNotice({
+        text: err instanceof Error ? err.message : "Error locking deal",
+        type: "error",
+      });
+    } finally {
+      setIsLockingDeal(false);
+    }
+  };
+
+
   const [offerModalMode, setOfferModalMode] = useState<"create" | "counter">("create");
   const [offerModalError, setOfferModalError] = useState<string | null>(null);
   const [isSubmittingOffer, setIsSubmittingOffer] = useState(false);
-  const [offerQuantity, setOfferQuantity] = useState<number>(10);
-  const [offerPrice, setOfferPrice] = useState<number>(4900);
-  const [offerDeliveryCharges, setOfferDeliveryCharges] = useState<number>(20000);
+  const [offerQuantity, setOfferQuantity] = useState<string>("10");
+  const [offerPrice, setOfferPrice] = useState<string>("4900");
+  const [offerDeliveryCharges, setOfferDeliveryCharges] = useState<string>("0");
   const [offerSlotOption, setOfferSlotOption] = useState<string>("unscheduled");
   const [offerCustomDate, setOfferCustomDate] = useState<string>("");
   const [offerPaymentTerms, setOfferPaymentTerms] = useState<string>("50% advance, 50% on delivery");
@@ -219,9 +275,17 @@ export default function NegotiationPage() {
   const openCreateOrCounterModal = (mode: "create" | "counter") => {
     setOfferModalMode(mode);
     setOfferModalError(null);
-    const initialQty = activeProposal ? activeProposal.quantityT : (offer.offeredQuantityT || Math.min(demand.requiredT, maxAvailableQuantityT));
-    const initialPrice = activeProposal ? activeProposal.pricePerT : (material.pricePerT && material.pricePerT > 0 ? material.pricePerT : (offer.pricePerT || 1200));
-    const initialDelivery = activeProposal ? 0 : Math.round(activeLandedCalc.reusableTransportPerT ? activeLandedCalc.reusableTransportPerT * initialQty : 5000);
+    const initialQty = activeProposal
+      ? String(activeProposal.quantityT)
+      : (offer.offeredQuantityT ? String(offer.offeredQuantityT) : String(Math.min(demand.requiredT, maxAvailableQuantityT)));
+    const initialPrice = activeProposal && activeProposal.pricePerT > 0
+      ? String(activeProposal.pricePerT)
+      : (material.pricePerT && material.pricePerT > 0
+          ? String(material.pricePerT)
+          : (offer.pricePerT && offer.pricePerT > 0 ? String(offer.pricePerT) : ""));
+    const initialDelivery = activeProposal
+      ? "0"
+      : "0"; // Default to Ex-Site (₹0 delivery fee) per Indian B2B salvage norm
     setOfferQuantity(initialQty);
     setOfferPrice(initialPrice);
     setOfferDeliveryCharges(initialDelivery);
@@ -257,7 +321,14 @@ export default function NegotiationPage() {
   const handleFormalOfferSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (isSubmittingOffer) return;
-    if (!(offerQuantity > 0) || !(offerPrice > 0) || !demand.location) return;
+    const numPrice = Number(offerPrice);
+    const numQty = Number(offerQuantity);
+    const numDelivery = Number(offerDeliveryCharges) || 0;
+
+    if (!(numQty > 0) || !(numPrice > 0) || !demand.location) {
+      setOfferModalError("Please enter a valid price and quantity greater than 0.");
+      return;
+    }
 
     const finalSlot = offerSlotOption === "custom" ? (offerCustomDate || "unscheduled") : (offerSlotOption || "unscheduled");
 
@@ -265,8 +336,8 @@ export default function NegotiationPage() {
     setIsSubmittingOffer(true);
     try {
       const ok = await proposeFinalTermsAction(offerId, {
-        quantityT: offerQuantity,
-        pricePerT: offerPrice,
+        quantityT: numQty,
+        pricePerT: numPrice,
         destination: demand.location,
         slotId: finalSlot,
       });
@@ -275,11 +346,11 @@ export default function NegotiationPage() {
         // Also add an audit message in chat indicating the formal offer
         const nextVer = (conversation?.proposals?.length ?? 0) + 1;
         const slotText = finalSlot === "unscheduled" ? "Within 5 days (Flexible)" : formatDate(finalSlot);
-        const taxAmount = offerTaxOption === "plus18" ? Math.round((offerQuantity * offerPrice) * 0.18) : 0;
+        const taxAmount = offerTaxOption === "plus18" ? Math.round((numQty * numPrice) * 0.18) : 0;
         const taxText = offerTaxOption === "plus18" ? `Taxes: ₹${taxAmount.toLocaleString("en-IN")} (18% GST).` : "Taxes: Included in unit rate (GST compliant invoice).";
         await sendNegotiationMessageAction(
           offerId,
-          `We can provide ${offerQuantity} tonnes of ${materialTypeLabel(material.type)} at ₹${offerPrice.toLocaleString("en-IN")} per tonne. Delivery charges: ₹${offerDeliveryCharges.toLocaleString("en-IN")} (within 25 km). ${taxText} Delivery: ${slotText}. Payment terms: ${offerPaymentTerms}.`
+          `We can provide ${numQty} tonnes of ${materialTypeLabel(material.type)} at ₹${numPrice.toLocaleString("en-IN")} per tonne. Delivery charges: ₹${numDelivery.toLocaleString("en-IN")} (within 25 km). ${taxText} Delivery: ${slotText}. Payment terms: ${offerPaymentTerms}.`
         );
 
         setNotice({
@@ -990,58 +1061,44 @@ export default function NegotiationPage() {
             <div className="border-t border-steel-100 p-3 sm:p-4 dark:border-steel-800 bg-steel-50/40 dark:bg-[#0f1d14] rounded-b-2xl">
               {offer.status === "pending" ? (
                 <div className="space-y-2.5">
-                  {/* Action Toolbar above composer */}
-                  <div className="flex items-center justify-between">
-                    {isFixedPrice ? (
-                      <div className="flex items-center gap-2">
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 border border-emerald-200 dark:bg-emerald-950/60 dark:border-emerald-800 dark:text-emerald-300">
-                          <span>⚡</span>
-                          <span>Fixed Terms ({formatINRPerT(currentPrice)}) · Non-Negotiable</span>
-                        </span>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        id="create-formal-offer-btn"
-                        onClick={() => openCreateOrCounterModal(proposal ? "counter" : "create")}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-600/40 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 transition"
-                      >
-                        <svg className="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                          <line x1="12" y1="5" x2="12" y2="19" />
-                          <line x1="5" y1="12" x2="19" y2="12" />
-                        </svg>
-                        <span>{proposal ? "Propose Counter-Offer" : "Create Formal Offer"}</span>
-                      </button>
-                    )}
+                  {/* Platform Leakage Protection & Value Shield Banner */}
+                  <PlatformValueShieldBanner
+                    bookingId={booking?.id || offer.id}
+                    totalOrderValue={currentPrice * currentQuantity}
+                    materialType={material?.type || "concrete"}
+                    materialName={material?.name || "Salvaged Material"}
+                    tonnes={currentQuantity}
+                    currentMessageInput={message}
+                  />
 
-                    {awaitingMe && !approvedByMe && offer.status === "pending" ? (
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          id="toolbar-accept-offer-btn"
-                          disabled={isApproving}
-                          onClick={approve}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#164b2d] px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-[#22633e] disabled:opacity-50 transition"
-                        >
-                          <span>{isApproving ? "Accepting…" : "✓ Accept Offer"}</span>
-                        </button>
-                        <button
-                          type="button"
-                          id="toolbar-decline-offer-btn"
-                          disabled={isDeclining}
-                          onClick={handleDecline}
-                          className="inline-flex items-center rounded-xl border border-steel-300 bg-white px-3 py-1.5 text-xs font-semibold text-steel-700 shadow-2xs hover:bg-steel-50 dark:border-steel-700 dark:bg-[#1a2b21] dark:text-steel-300 transition"
-                        >
-                          {isDeclining ? "Declining…" : "Decline"}
-                        </button>
-                      </div>
-                    ) : (
-                      <span className="text-[11px] text-steel-400">
-                        {isFixedPrice ? "Terms are fixed by provider. Messages are for logistics only." : "Messages do not bind terms until formal offer is accepted"}
-                      </span>
-                    )}
-                  </div>
-
+                  {/* ======================================================== */}
+                  {/* STAGE 2: Live Deal Bar (The "Deal Bar" · 1-Tap Agreement & Auto-Escrow) */}
+                  {/* ======================================================== */}
+                  <LiveDealBar
+                    currentPrice={currentPrice}
+                    quantityT={currentQuantity}
+                    isProvider={isProvider}
+                    isLocked={isConfirmed || isFinalTermsAgreed}
+                    onProposeCounter={async (newPrice) => {
+                      await proposeFinalTermsAction(offerId, {
+                        pricePerT: newPrice,
+                        quantityT: currentQuantity,
+                        destination: demand ? demand.location : "Receiving facility",
+                        slotId: proposal?.slotId || "unscheduled",
+                      });
+                      await sendNegotiationMessageAction(
+                        offerId,
+                        `⚡ Counter Offer: Proposed ₹${newPrice.toLocaleString("en-IN")}/t for ${currentQuantity} tonnes (Total: ₹${(newPrice * currentQuantity).toLocaleString("en-IN")}).`
+                      );
+                      setNotice({
+                        text: `Counter offer sent: ₹${newPrice.toLocaleString("en-IN")}/t`,
+                        type: "info",
+                      });
+                    }}
+                    onAcceptAndLock={async () => {
+                      await handleAcceptAndLockDeal();
+                    }}
+                  />
                   {/* Fixed Chat Input Row */}
                   <form onSubmit={submitMessage} className="flex items-center gap-2">
                     {/* Attachment Icon Button */}
@@ -1608,8 +1665,10 @@ export default function NegotiationPage() {
                   min="0"
                   step="any"
                   required
+                  placeholder="e.g. 4500"
                   value={offerPrice}
-                  onChange={(e) => setOfferPrice(Number(e.target.value))}
+                  onFocus={(e) => { if (e.target.value === "0") e.target.select(); }}
+                  onChange={(e) => setOfferPrice(cleanNumberInput(e.target.value))}
                   className="w-full rounded-xl border border-steel-300 bg-white px-3 py-2 font-medium text-ink-900 dark:border-steel-700 dark:bg-[#121f17] dark:text-white"
                 />
               </div>
@@ -1624,8 +1683,10 @@ export default function NegotiationPage() {
                   max={maxAvailableQuantityT}
                   step="any"
                   required
+                  placeholder="e.g. 10"
                   value={offerQuantity}
-                  onChange={(e) => setOfferQuantity(Number(e.target.value))}
+                  onFocus={(e) => { if (e.target.value === "0") e.target.select(); }}
+                  onChange={(e) => setOfferQuantity(cleanNumberInput(e.target.value))}
                   className="w-full rounded-xl border border-steel-300 bg-white px-3 py-2 font-medium text-ink-900 dark:border-steel-700 dark:bg-[#121f17] dark:text-white"
                 />
                 <span className="text-[10px] text-steel-400 mt-1 block">Max available: {maxAvailableQuantityT.toFixed(1)} t</span>
@@ -1634,18 +1695,55 @@ export default function NegotiationPage() {
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
-                <label className="block font-semibold text-steel-700 dark:text-gray-300 mb-1">
-                  Delivery Charges (₹)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  required
-                  value={offerDeliveryCharges}
-                  onChange={(e) => setOfferDeliveryCharges(Number(e.target.value))}
-                  className="w-full rounded-xl border border-steel-300 bg-white px-3 py-2 font-medium text-ink-900 dark:border-steel-700 dark:bg-[#121f17] dark:text-white"
-                />
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block font-semibold text-steel-700 dark:text-gray-300">
+                    Delivery &amp; Logistics
+                  </label>
+                  <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-bold">70% Ex-Site</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 mb-2">
+                  <button
+                    type="button"
+                    onClick={() => setOfferDeliveryCharges("0")}
+                    className={`rounded-lg border px-2 py-1 text-xs font-semibold transition ${
+                      offerDeliveryCharges === "0"
+                        ? "border-emerald-600 bg-emerald-50 text-emerald-900 dark:border-[#00e599] dark:bg-emerald-950/60 dark:text-emerald-200"
+                        : "border-steel-200 bg-white text-steel-600 hover:bg-steel-50 dark:border-steel-700 dark:bg-steel-800 dark:text-steel-300"
+                    }`}
+                  >
+                    Ex-Site (₹0 Pickup)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOfferDeliveryCharges("3500")}
+                    className={`rounded-lg border px-2 py-1 text-xs font-semibold transition ${
+                      offerDeliveryCharges !== "0"
+                        ? "border-emerald-600 bg-emerald-50 text-emerald-900 dark:border-[#00e599] dark:bg-emerald-950/60 dark:text-emerald-200"
+                        : "border-steel-200 bg-white text-steel-600 hover:bg-steel-50 dark:border-steel-700 dark:bg-steel-800 dark:text-steel-300"
+                    }`}
+                  >
+                    Delivered (₹2k+₹60/km)
+                  </button>
+                </div>
+                <div className="relative">
+                  <span className="absolute start-3 top-2.5 text-xs text-steel-400 font-bold">₹</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    required
+                    placeholder="0"
+                    value={offerDeliveryCharges}
+                    onFocus={(e) => { if (e.target.value === "0") e.target.select(); }}
+                    onChange={(e) => setOfferDeliveryCharges(cleanNumberInput(e.target.value))}
+                    className="w-full rounded-xl border border-steel-300 bg-white ps-7 pe-3 py-2 font-medium text-ink-900 dark:border-steel-700 dark:bg-[#121f17] dark:text-white text-sm"
+                  />
+                </div>
+                <p className="mt-1 text-[10px] text-steel-500">
+                  {offerDeliveryCharges === "0"
+                    ? "Buyer brings own vehicle to gate (zero delivery fee)."
+                    : "Distance-based (Base ₹2,000 + ₹60/km), never a flat ₹20,000."}
+                </p>
               </div>
 
               <div>
@@ -1726,18 +1824,21 @@ export default function NegotiationPage() {
 
             {/* Live Pricing Summary Banner */}
             {(() => {
-              const materialCost = offerQuantity * offerPrice;
+              const numPrice = Number(offerPrice) || 0;
+              const numQty = Number(offerQuantity) || 0;
+              const numDelivery = Number(offerDeliveryCharges) || 0;
+              const materialCost = numQty * numPrice;
               const taxCost = offerTaxOption === "plus18" ? Math.round(materialCost * 0.18) : 0;
-              const totalCost = materialCost + offerDeliveryCharges + taxCost;
+              const totalCost = materialCost + numDelivery + taxCost;
               return (
                 <div className="rounded-xl bg-steel-50 p-3.5 dark:bg-steel-800/40 border border-steel-200 dark:border-steel-800">
                   <div className="flex justify-between items-center text-xs mb-1">
-                    <span className="text-steel-500">Material Value ({offerQuantity} t × ₹{offerPrice.toLocaleString("en-IN")}):</span>
+                    <span className="text-steel-500">Material Value ({numQty} t × ₹{numPrice.toLocaleString("en-IN")}):</span>
                     <span className="font-semibold text-ink-900 dark:text-white">₹{materialCost.toLocaleString("en-IN")}</span>
                   </div>
                   <div className="flex justify-between items-center text-xs mb-1">
                     <span className="text-steel-500">Delivery Charges:</span>
-                    <span className="font-semibold text-ink-900 dark:text-white">₹{offerDeliveryCharges.toLocaleString("en-IN")}</span>
+                    <span className="font-semibold text-ink-900 dark:text-white">₹{numDelivery.toLocaleString("en-IN")}</span>
                   </div>
                   <div className="flex justify-between items-center text-xs mb-1.5">
                     <span className="text-steel-500">Taxes (GST):</span>

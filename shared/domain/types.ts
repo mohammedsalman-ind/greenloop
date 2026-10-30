@@ -5,6 +5,8 @@
  * Core workflow: SURVEY → MATCH → RESERVE → DISPATCH → VERIFY
  */
 
+import type { NablLabCertificate } from "./nablLabCertification.ts";
+
 export type ProjectStatus = "active" | "demolition" | "complete";
 export type MaterialCondition = "good" | "fair" | "poor";
 export type MaterialGrade = "A" | "B" | "C";
@@ -29,7 +31,7 @@ export type MaterialStatus =
   | "cancelled";
 
 export type AllocationStatus = "confirmed" | "hold" | "pending" | "cancelled";
-export type BookingStatus = "confirmed" | "hold" | "pending" | "cancelled";
+export type BookingStatus = "confirmed" | "hold" | "pending" | "cancelled" | "completed";
 export type VerificationStatus = "verified" | "rejected" | "pending";
 export type DemandStatus = "DRAFT" | "OPEN" | "PARTIALLY_COVERED" | "COVERED" | "PAUSED" | "CANCELLED";
 
@@ -115,6 +117,11 @@ export interface MaterialPassport {
   allowNegotiation?: boolean;
   /** True when material was published via the Quick Publish flow with mandatory fixed terms. */
   isQuickPublished?: boolean;
+  /** Dynamic AI generated/selected specification attributes (Zero Hardcoding) */
+  specifications?: Record<string, string>;
+  specificationBadges?: string[];
+  /** NABL Accredited Lab Testing & IS Code Certification */
+  nablCertification?: NablLabCertificate;
 }
 
 export type MaterialUpdate = Pick<MaterialPassport, "type" | "quantityT" | "condition" | "grade"> & {
@@ -125,6 +132,9 @@ export type MaterialUpdate = Pick<MaterialPassport, "type" | "quantityT" | "cond
   allowNegotiation?: boolean;
   isQuickPublished?: boolean;
   geo?: GeoPoint;
+  specifications?: Record<string, string>;
+  specificationBadges?: string[];
+  nablCertification?: NablLabCertificate;
 };
 export type DemandUpdate = Partial<Pick<DemandRecord, "materialType" | "requiredT" | "period" | "location">> & { notes?: string; budgetPerT?: number | null; status?: DemandStatus; geo?: GeoPoint };
 
@@ -213,6 +223,7 @@ export interface ProviderMaterialListing {
   pricePerT?: number;
   availableFrom?: string;
   geo?: GeoPoint;
+  distanceKm?: number;
   evidence?: Evidence[];
   surveyNotes?: string;
   confidence?: number;
@@ -231,6 +242,7 @@ export interface ProviderMaterialListing {
   verificationAudit?: PassportVerificationAuditEntry[];
   allowNegotiation?: boolean;
   isQuickPublished?: boolean;
+  specificationBadges?: string[];
 }
 
 export interface TransactionContact {
@@ -373,6 +385,19 @@ export interface AllocationCandidate {
     estimatedHaulagePerT: number;
     note: string;
   };
+  economicViability?: {
+    category: string;
+    categoryLabel: string;
+    status: "viable" | "marginal" | "unviable";
+    isViable: boolean;
+    recommendedCutoffKm: number;
+    maxViableDistanceKm: number;
+    freightCostPerT: number;
+    freightValueRatioPct: number;
+    isNegativeRoi: boolean;
+    warning?: string;
+    advice: string;
+  };
 }
 
 export interface Booking {
@@ -400,6 +425,10 @@ export interface Booking {
   offerId?: string;
   agreementVersionId?: string;
   archivedAt?: string;
+  deliveryMode?: 'ex_site' | 'delivered';
+  deliveryFee?: number;
+  deliveryStatus?: 'dispatched' | 'in_transit' | 'delivered';
+  deliveredAt?: string;
 }
 
 export type PaymentStatus = "pending" | "paid" | "failed" | "adjustment" | "disputed";
@@ -482,6 +511,8 @@ export interface FinalTermsProposal {
   pricePerT: number;
   destination: string;
   slotId: string;
+  deliveryCharges?: number;
+  deliveryMode?: 'ex_site' | 'delivered';
   providerApprovedAt?: string;
   receiverApprovedAt?: string;
   createdAt: string;

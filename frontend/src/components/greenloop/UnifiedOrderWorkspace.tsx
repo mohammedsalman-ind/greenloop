@@ -7,6 +7,7 @@ import { useGreenLoopStore } from "@/store/GreenLoopStore.helpers";
 import { useAuth } from "@/context/AuthContext.helpers";
 import { generateOrderInvoice, type OrderInvoiceData } from "@/lib/orderInvoice";
 import { uploadFile } from "@/lib/api";
+import { generateWeighbridgeSlipFile } from "@/utils/weighbridgeSlip";
 import { materialMediaFor } from "@/config/appMedia";
 import { MaterialCoverImage } from "@/components/greenloop/MaterialCoverImage";
 import { cn, formatDate, formatINR, formatINRPerT, formatStamp, materialTypeLabel } from "@/utils";
@@ -1057,14 +1058,19 @@ export default function UnifiedOrderWorkspace({
                           id="submit-intake-btn"
                           size="sm"
                           disabled={saving || uploadingWeighbridge || !actualTInput || Number(actualTInput) <= 0}
-                          onClick={() => runAction(() => {
-                            const slip = weighbridgeFile || {
-                              kind: "weighbridge-ticket" as const,
-                              label: "Weighbridge-Slip-Confirmed.pdf",
-                              ref: "sample-ticket-ref",
-                              status: "valid" as const,
-                              recordedAt: new Date().toISOString(),
-                            };
+                          onClick={() => runAction(async () => {
+                            let slip = weighbridgeFile;
+                            if (!slip) {
+                              const autoFile = await generateWeighbridgeSlipFile(booking.id, booking.loadRef || "LR-GL-9941", Number(actualTInput) || booking.tonnesT);
+                              const ref = await uploadFile(autoFile);
+                              slip = {
+                                kind: "weighbridge-ticket" as const,
+                                label: autoFile.name,
+                                ref,
+                                status: "valid" as const,
+                                recordedAt: new Date().toISOString(),
+                              };
+                            }
                             return receiveLoadAction(booking.id, Number(actualTInput), [slip]);
                           })}
                         >

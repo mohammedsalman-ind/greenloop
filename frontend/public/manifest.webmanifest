@@ -1,0 +1,21 @@
+{
+  "name": "GreenLoop — Circular Construction Salvage Platform",
+  "short_name": "GreenLoop",
+  "description": "Offline-First C&D Material Recovery and Demolition Salvage Platform for Indian Basements & Construction Yards",
+  "start_url": "/app",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#141613",
+  "theme_color": "#164b2d",
+  "orientation": "portrait-primary",
+  "categories": ["business", "productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
+

@@ -5,6 +5,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { GreenLoopStoreValue } from "./contracts";
 import { Context, empty } from "./GreenLoopStore.helpers";
+import { offlineStorage } from "@/utils/offlineStorage";
+import { flushOfflineSyncQueue } from "@/utils/offlineSync";
 
 export function GreenLoopStoreProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
@@ -25,18 +27,50 @@ export function GreenLoopStoreProvider({ children }: { children: ReactNode }) {
     let fetching = false;
     const refresh = async () => {
       if (busy.current || fetching) return;
+      if (typeof document !== "undefined" && document.hidden) return;
       fetching = true;
       const refreshRevision = revision.current;
       try {
         const result = await api<{ dataset: GreenLoopDataset }>("/dataset");
-        if (active && !busy.current && refreshRevision === revision.current) { setDataset(result.dataset); setLoadedFor(identity); setError(""); }
+        if (active && !busy.current && refreshRevision === revision.current) {
+          // If 304 returned cached object, skip re-render
+          setDataset((prev) => (result.dataset === prev ? prev : result.dataset));
+          setLoadedFor(identity);
+          void offlineStorage.saveCachedDataset(result.dataset, identity);
+          setError("");
+        }
       } catch (cause) { if (active) setError(cause instanceof Error ? cause.message : t("backend.workspaceFailed")); }
       finally { fetching = false; }
     };
+    // Immediately hydrate from local IndexedDB cache (instant basement load)
+    void offlineStorage.loadCachedDataset<GreenLoopDataset>(identity).then((cached) => {
+      if (active && cached) {
+        setDataset((prev) => (!prev.materials?.length ? cached : prev));
+        setLoadedFor(identity);
+      }
+    });
     void refresh();
-    const interval = window.setInterval(() => { void refresh(); }, 5000);
+    const interval = window.setInterval(() => { void refresh(); }, 15000);
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        void refresh();
+      }
+    };
     window.addEventListener("focus", refresh);
-    return () => { active = false; window.clearInterval(interval); window.removeEventListener("focus", refresh); };
+    const onOnline = () => { void refresh(); void flushOfflineSyncQueue(); };
+    window.addEventListener("online", onOnline);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("online", onOnline);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
+    };
   }, [identity, user, retry, t]);
   const run = async <T,>(action: string, args: unknown[], fallback: T): Promise<T> => {
     if (busy.current) return fallback;

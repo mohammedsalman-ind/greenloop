@@ -1,10 +1,19 @@
+import InstantListerCard from "@/components/greenloop/InstantListerCard";
+import WhatsAppListingSimulator from "@/components/greenloop/WhatsAppListingSimulator";
 import PageMeta from "@/components/common/PageMeta";
 import AddressLocation from "@/components/greenloop/AddressLocation";
 import { InteractiveLocationMap } from "@/components/greenloop/InteractiveLocationMap";
 import { materialMediaFor } from "@/config/appMedia";
 import { MaterialCoverImage } from "@/components/greenloop/MaterialCoverImage";
+import { PhotoVolumeTriageCard } from "@/components/greenloop/PhotoVolumeTriageCard";
+import { recommendTransportForWeight } from "@/utils/volumeTriageEngine";
+import { DynamicMaterialSpecQuestionChips } from "@/components/greenloop/DynamicMaterialSpecQuestionChips";
+import { AssetReuseTierBadge } from "@/components/greenloop/AssetReuseTierBadge";
+import type { SelectedSpecs } from "@/utils/specQuestionGenerator";
 import type { Evidence, GeoPoint, MaterialCondition, MaterialGrade, MaterialPassport, MaterialTypeKey } from "@shared/domain/types";
 import { uploadFile } from "@/lib/api";
+import { offlineStorage } from "@/utils/offlineStorage";
+import { fileToDataUrl } from "@/utils/offlineSync";
 import { useGreenLoopStore } from "@/store/GreenLoopStore.helpers";
 import { cn, materialTypeLabel } from "@/utils";
 import { AnimatePresence, motion } from "motion/react";
@@ -41,6 +50,7 @@ export default function NewSurvey() {
   }, [dataset.projects]);
 
   const requestedProjectId = location.state?.projectId || params.get("project");
+  const [listingMode, setListingMode] = useState<'whatsapp' | 'instant' | 'wizard'>('whatsapp');
   const initialProject = dataset.projects.find((p) => p.id === requestedProjectId && p.isOwner !== false)
     || dataset.projects.find((p) => p.isOwner !== false);
 
@@ -73,11 +83,16 @@ export default function NewSurvey() {
   const [uploadError, setUploadError] = useState("");
   const [validationError, setValidationError] = useState("");
   const [isSavingDraft, setIsSavingDraft] = useState(false);
+  const [triageApplied, setTriageApplied] = useState(false);
+  const [specifications, setSpecifications] = useState<SelectedSpecs>(() => existingDraft?.specifications || {});
+  const [specificationBadges, setSpecificationBadges] = useState<string[]>(() => existingDraft?.specificationBadges || []);
 
   useEffect(() => {
     if (!existingDraft) return;
     if (existingDraft.projectId) setProjectId(existingDraft.projectId);
     if (existingDraft.geo) setProjectGeo(existingDraft.geo);
+    if (existingDraft.specifications) setSpecifications(existingDraft.specifications);
+    if (existingDraft.specificationBadges) setSpecificationBadges(existingDraft.specificationBadges);
     if (existingDraft.type) {
       if (existingDraft.type in TYPE_LABEL) {
         setType(existingDraft.type as MaterialTypeKey);
@@ -112,15 +127,156 @@ export default function NewSurvey() {
   const rangeIsValid = Number.isFinite(Number(rangeMin)) && Number.isFinite(Number(rangeMax)) && Number(rangeMin) >= 0 && Number(rangeMax) >= Number(rangeMin) && Number(rangeMin) <= Number(quantity) && Number(rangeMax) >= Number(quantity);
   const estimateRange: [number, number] = rangeIsValid ? [Number(rangeMin) * cFactor, Number(rangeMax) * cFactor] : [quantityTValue, quantityTValue];
 
+  // Step validation helpers - returns error message string if invalid, or null if valid
+  const validateStep1 = (): string | null => {
+    if (type === CUSTOM_TYPE && normalizeCustomType(customName).length < 2) {
+      return "Please enter a material name (at least 2 characters) for your custom material.";
+    }
+    if (!type) {
+      return "Please select a material type.";
+    }
+    return null;
+  };
+
+  const validateStep2 = (): string | null => {
+    if (!unit.trim()) {
+      return "Please enter a unit of measure (e.g. tonnes, m³, pallets).";
+    }
+    const q = Number(quantity);
+    if (!quantity || !Number.isFinite(q) || q <= 0) {
+      return "Please enter a valid quantity greater than zero.";
+    }
+    return null;
+  };
+
+  const validateStep3 = (): string | null => {
+    if (showProjectForm || creatingProject) {
+      return "Please finish creating and saving your project location.";
+    }
+    const owned = dataset.projects.filter((p) => p.isOwner !== false);
+    const resolvedProjectId = projectId || (existingDraft ? existingDraft.projectId : owned[0]?.id);
+    if (!resolvedProjectId) {
+      return "Please choose or create a project location for this material.";
+    }
+    const targetProject = dataset.projects.find((p) => p.id === resolvedProjectId);
+    if (targetProject && targetProject.isOwner === false) {
+      return "You do not have permission to add materials to this project. Please select or create a project owned by your workspace.";
+    }
+    return null;
+  };
+
+  const validateStep4 = (): string | null => {
+    if (evidence.length === 0) {
+      return "Please attach at least one photo or document before continuing to Review.";
+    }
+    return null;
+  };
+
+  // Whether a specific step's own requirements are completed
+  const isStepComplete = (stepNum: number): boolean => {
+    switch (stepNum) {
+      case 1:
+        return validateStep1() === null;
+      case 2:
+        return validateStep1() === null && validateStep2() === null;
+      case 3:
+        return validateStep1() === null && validateStep2() === null && validateStep3() === null;
+      case 4:
+        return validateStep1() === null && validateStep2() === null && validateStep3() === null && validateStep4() === null;
+      case 5:
+        return (
+          validateStep1() === null &&
+          validateStep2() === null &&
+          validateStep3() === null &&
+          validateStep4() === null
+        );
+      default:
+        return false;
+    }
+  };
+
+  // Whether a step can be directly accessed (all previous steps are complete)
+  const isStepAccessible = (stepNum: number): boolean => {
+    for (let s = 1; s < stepNum; s++) {
+      if (!isStepComplete(s)) return false;
+    }
+    return true;
+  };
+
+  // Validate all prerequisite steps before navigating to targetStep
+  const validateUpToStep = (targetStep: number): { valid: boolean; redirectStep: number; error: string } => {
+    if (targetStep >= 2) {
+      const err1 = validateStep1();
+      if (err1) return { valid: false, redirectStep: 1, error: err1 };
+    }
+    if (targetStep >= 3) {
+      const err2 = validateStep2();
+      if (err2) return { valid: false, redirectStep: 2, error: err2 };
+    }
+    if (targetStep >= 4) {
+      const err3 = validateStep3();
+      if (err3) return { valid: false, redirectStep: 3, error: err3 };
+    }
+    if (targetStep >= 5) {
+      const err4 = validateStep4();
+      if (err4) return { valid: false, redirectStep: 4, error: err4 };
+    }
+    return { valid: true, redirectStep: targetStep, error: "" };
+  };
+
+  // Safe step navigation
+  const goToStep = (targetStep: number) => {
+    if (targetStep === step) return;
+
+    // Backward navigation is always allowed
+    if (targetStep < step) {
+      setValidationError("");
+      setStep(targetStep);
+      return;
+    }
+
+    // Forward navigation: validate all steps up to targetStep
+    const { valid, redirectStep, error } = validateUpToStep(targetStep);
+    if (!valid) {
+      setValidationError(error);
+      setStep(redirectStep);
+      return;
+    }
+
+    setValidationError("");
+    setStep(targetStep);
+  };
+
   const [uploading, setUploading] = useState(false);
   const handleFiles = async (files: FileList | null) => {
     if (!files || uploading) return;
     setUploadError(""); setUploading(true);
     try {
       for (const file of Array.from(files)) {
-        const ref = await uploadFile(file);
-        const kind: Evidence["kind"] = file.type.startsWith("image/") ? "site-photo" : "survey-sheet";
-        setEvidence(current => [...current, { kind, label: file.name, ref, recordedAt: new Date().toISOString() }]);
+        const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
+        if (isOffline) {
+          const dataUrl = await fileToDataUrl(file);
+          const kind: Evidence["kind"] = file.type.startsWith("image/") ? "site-photo" : "survey-sheet";
+          setEvidence((current) => [
+            ...current,
+            { kind, label: `${file.name} (Basement Offline Photo)`, ref: dataUrl, recordedAt: new Date().toISOString() },
+          ]);
+          continue;
+        }
+
+        try {
+          const ref = await uploadFile(file);
+          const kind: Evidence["kind"] = file.type.startsWith("image/") ? "site-photo" : "survey-sheet";
+          setEvidence((current) => [...current, { kind, label: file.name, ref, recordedAt: new Date().toISOString() }]);
+        } catch {
+          // Seamless fallback to offline Base64 dataUrl if upload drops
+          const dataUrl = await fileToDataUrl(file);
+          const kind: Evidence["kind"] = file.type.startsWith("image/") ? "site-photo" : "survey-sheet";
+          setEvidence((current) => [
+            ...current,
+            { kind, label: `${file.name} (Offline Cache)`, ref: dataUrl, recordedAt: new Date().toISOString() },
+          ]);
+        }
       }
     } catch (cause) { setUploadError(cause instanceof Error ? cause.message : t("backend.uploadFailed")); }
     finally { setUploading(false); }
@@ -197,6 +353,12 @@ export default function NewSurvey() {
     const resolvedGeo = projectGeo || targetProject?.geo;
     setValidationError("");
 
+    const specNote = specificationBadges.length > 0 ? `[AI Specs: ${specificationBadges.join(", ")}]` : "";
+    const cleanNotes = surveyNotes.trim();
+    const finalNotes = specNote && !cleanNotes.includes("[AI Specs:")
+      ? (cleanNotes ? `${cleanNotes} · ${specNote}` : specNote)
+      : cleanNotes;
+
     if (existingDraft) {
       setIsSavingDraft(true);
       try {
@@ -205,7 +367,9 @@ export default function NewSurvey() {
           quantityT: Number.isFinite(quantityValue) && quantityValue > 0 ? quantityTValue : existingDraft.quantityT,
           condition,
           grade,
-          surveyNotes: surveyNotes.trim(),
+          surveyNotes: finalNotes,
+          specifications: Object.keys(specifications).length > 0 ? specifications : undefined,
+          specificationBadges: specificationBadges.length > 0 ? specificationBadges : undefined,
           pricePerT: pricePerT !== "" ? Number(pricePerT) : null,
           availableFrom: availableFrom || null,
           reusable,
@@ -233,6 +397,53 @@ export default function NewSurvey() {
 
     setIsSavingDraft(true);
     try {
+      const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
+      if (isOffline) {
+        const targetProject = dataset.projects.find((p) => p.id === resolvedProjectId);
+        await offlineStorage.queueOfflineSurvey({
+          surveyData: {
+            projectId: resolvedProjectId || dataset.projects[0]?.id || "p-offline",
+            projectName: targetProject?.name || "Basement Demolition Site",
+            projectLocation: targetProject?.location || "Delhi / NCR",
+            name: customName.trim() || `${grade === "A" ? "Grade A" : `Grade ${grade}`} ${materialTypeLabel(typeValue)}`,
+            type: typeValue.length >= 2 ? typeValue : "concrete",
+            quantityT: Number.isFinite(quantityValue) && quantityValue > 0 ? quantityTValue : 1,
+            quantityRangeT: estimateRange,
+            originalUnit: isTonnes ? undefined : unit,
+            originalQuantity: isTonnes ? undefined : Number(quantity) || 1,
+            condition,
+            grade,
+            confidence: parseFloat(confidence) || 0.85,
+            surveyNotes: finalNotes || undefined,
+            specifications: Object.keys(specifications).length > 0 ? specifications : undefined,
+            specificationBadges: specificationBadges.length > 0 ? specificationBadges : undefined,
+            reusable,
+            availableFrom: availableFrom || null,
+            pricePerT: pricePerT !== "" ? Number(pricePerT) : null,
+            allowNegotiation: !isQuickPublish,
+            isQuickPublished: Boolean(isQuickPublish),
+            geo: resolvedGeo,
+            listingStatus: publishStatus,
+          },
+          photos: evidence.map((e, idx) => ({
+            id: `photo-${idx}`,
+            name: e.label || `Photo ${idx + 1}`,
+            type: "image/jpeg",
+            sizeBytes: 1024,
+            dataUrl: e.ref || "",
+            capturedAt: e.recordedAt,
+          })),
+        });
+
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("greenloop:offline-storage-updated"));
+        }
+
+        setIsSavingDraft(false);
+        navigate("/app/materials?offline_saved=true");
+        return;
+      }
+
       const passport = await addMaterialAction({
         projectId: resolvedProjectId || dataset.projects[0]?.id || "",
         type: typeValue.length >= 2 ? typeValue : "concrete",
@@ -246,7 +457,9 @@ export default function NewSurvey() {
         condition,
         grade,
         confidence: parseFloat(confidence) || 0.85,
-        surveyNotes: surveyNotes.trim() || undefined,
+        surveyNotes: finalNotes || undefined,
+        specifications: Object.keys(specifications).length > 0 ? specifications : undefined,
+        specificationBadges: specificationBadges.length > 0 ? specificationBadges : undefined,
         evidence,
         ...(reusable ? { reusable: true } : {}),
         ...(availableFrom ? { availableFrom } : {}),
@@ -294,21 +507,87 @@ export default function NewSurvey() {
           <p className="mt-1 max-w-3xl text-sm leading-5 text-[#68756b] dark:text-gray-400">
             Add what you have, how much there is, where it is, and a photo. GreenLoop creates a Material Passport—your material’s digital record.
           </p>
+
+          {/* Priority 1 Process Simplification Mode Switcher */}
+          <div className="mt-4 mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/30 bg-emerald-50/50 p-2.5 dark:border-emerald-700/40 dark:bg-emerald-950/20 shadow-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setListingMode('whatsapp')}
+                className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition shadow-xs ${
+                  listingMode === 'whatsapp'
+                    ? "bg-[#25D366] text-white shadow-md ring-2 ring-[#25D366]/30"
+                    : "bg-white text-slate-700 hover:text-black dark:bg-slate-800 dark:text-slate-200"
+                }`}
+              >
+                <span>💬 WhatsApp AI Bot (Contractor Flow)</span>
+                <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-extrabold text-white">Recommended</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setListingMode('instant')}
+                className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition ${
+                  listingMode === 'instant'
+                    ? "bg-emerald-700 text-white shadow-md"
+                    : "bg-white text-slate-700 hover:text-black dark:bg-slate-800 dark:text-slate-200"
+                }`}
+              >
+                <span>⚡ 10-Second Web Lister</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setListingMode('wizard')}
+                className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition ${
+                  listingMode === 'wizard'
+                    ? "bg-slate-800 text-white shadow-md dark:bg-slate-200 dark:text-slate-900"
+                    : "bg-white text-slate-700 hover:text-black dark:bg-slate-800 dark:text-slate-200"
+                }`}
+              >
+                <span>📋 5-Step Detailed Wizard</span>
+              </button>
+            </div>
+            <span className="hidden lg:inline-block text-[11px] font-medium text-emerald-800 dark:text-emerald-300 pr-2">
+              {listingMode === 'whatsapp' 
+                ? "Demolition supervisors send 1 WhatsApp text/photo · AI gets live Mandi price & lists"
+                : listingMode === 'instant'
+                ? "Type 1 line or drop 1 photo · AI auto-drafts specs & live Mandi price"
+                : "Full manual survey with tare tickets & weight certificates"}
+            </span>
+          </div>
+
+          {listingMode === 'whatsapp' && (
+            <div className="mb-6">
+              <WhatsAppListingSimulator />
+            </div>
+          )}
+
+          {listingMode === 'instant' && (
+            <div className="mb-6">
+              <InstantListerCard
+                defaultProjectId={requestedProjectId || ownedProjects[0]?.id}
+                onPublished={(id) => navigate(`/app/materials/${id}`)}
+              />
+            </div>
+          )}
         </header>
-        {step < 6 && (
+
+        {listingMode === 'wizard' && (
+          <>
+            {step < 6 && (
           <nav aria-label="Material passport progress" className="mb-4 rounded-2xl border border-[#e1e5dc] bg-white/90 px-3 py-3 shadow-sm dark:border-white/10 dark:bg-[#17241b] sm:px-6">
             <ol className="flex items-center justify-between gap-1 sm:gap-2">
               {["Material Type", "Details", "Location", "Photos", "Review"].map((label, idx) => {
                 const stepNumber = idx + 1;
                 const active = step === stepNumber;
-                const complete = step > stepNumber;
+                const complete = isStepComplete(stepNumber);
+                const canNavigate = stepNumber <= step || isStepAccessible(stepNumber);
                 return (
                   <Fragment key={label}>
                     {idx > 0 && (
                       <div
                         className={cn(
                           "hidden sm:block h-0.5 min-w-3 sm:min-w-6 flex-1 rounded-full transition-colors",
-                          step > idx ? "bg-[#4b8b67]" : "bg-[#dfe5dc] dark:bg-white/10"
+                          isStepComplete(idx) ? "bg-[#4b8b67]" : "bg-[#dfe5dc] dark:bg-white/10"
                         )}
                         aria-hidden="true"
                       />
@@ -316,8 +595,20 @@ export default function NewSurvey() {
                     <li className="flex shrink-0 items-center">
                       <button
                         type="button"
-                        onClick={() => setStep(stepNumber)}
-                        className="flex items-center gap-1.5 sm:gap-2 text-start transition-opacity hover:opacity-90 focus:outline-none"
+                        onClick={() => goToStep(stepNumber)}
+                        className={cn(
+                          "flex items-center gap-1.5 sm:gap-2 text-start transition-opacity hover:opacity-90 focus:outline-none",
+                          !canNavigate && "cursor-not-allowed opacity-70"
+                        )}
+                        title={
+                          complete
+                            ? `${label} (Completed)`
+                            : active
+                              ? `${label} (Current Step)`
+                              : !canNavigate
+                                ? `${label} (Complete previous steps first)`
+                                : `Step ${stepNumber}: ${label}`
+                        }
                       >
                         <span
                           className={cn(
@@ -448,11 +739,36 @@ export default function NewSurvey() {
                   <p className="mt-2 text-xs text-steel-500 dark:text-gray-400">Your custom material becomes a real GreenLoop material — usable in inventory, requests, offers, matching and pricing.</p>
                 </div>
               )}
+
+              {/* Dynamic AI Material Specification Question Chips (Zero Hardcoding) */}
+              <div className="mt-5">
+                <DynamicMaterialSpecQuestionChips
+                  materialInput={type === CUSTOM_TYPE ? (customName.trim() || "Salvaged Material") : type}
+                  selectedSpecs={specifications}
+                  onSelectionChange={(specs, badges) => {
+                    setSpecifications(specs);
+                    setSpecificationBadges(badges.map((b) => b.badgeText));
+                  }}
+                />
+
+                {/* Direct Reuse vs Downcycling Superpower Tier Badge */}
+                <AssetReuseTierBadge
+                  material={{
+                    type: type === CUSTOM_TYPE ? (customName.trim() || "Salvaged Material") : type,
+                    name: customName.trim() || type,
+                    specifications,
+                  }}
+                  showSlogan
+                  showValueBenchmark
+                  className="mt-3.5"
+                />
+              </div>
+
               <div className="mt-5 flex justify-end">
                 <button
                   type="button"
                   id="step1-continue-btn"
-                  onClick={() => setStep(2)}
+                  onClick={() => goToStep(2)}
                   className="min-h-10 rounded-xl bg-[#164b2d] px-7 py-2.5 font-semibold text-white shadow-sm transition hover:bg-[#22633e] dark:bg-[#2d7047]"
                 >
                   Continue <span aria-hidden="true">→</span>
@@ -534,7 +850,7 @@ export default function NewSurvey() {
               </div>
 
               <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-                <button onClick={() => setStep(2)} className="min-h-10 rounded-xl px-4 font-semibold text-[#536559] transition hover:bg-[#eff3ec] dark:text-gray-300 dark:hover:bg-white/5">Back</button>
+                <button type="button" onClick={() => goToStep(2)} className="min-h-10 rounded-xl px-4 font-semibold text-[#536559] transition hover:bg-[#eff3ec] dark:text-gray-300 dark:hover:bg-white/5">Back</button>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
@@ -553,7 +869,7 @@ export default function NewSurvey() {
                   >
                     ⚡ Quick Publish (Fixed Terms)
                   </button>
-                  <button onClick={() => setStep(4)} disabled={!projectId || creatingProject || showProjectForm} className="min-h-10 rounded-xl bg-[#164b2d] px-7 py-2.5 font-semibold text-white shadow-sm transition hover:bg-[#22633e] disabled:opacity-50 dark:bg-[#2d7047]">Continue <span aria-hidden="true">→</span></button>
+                  <button type="button" onClick={() => goToStep(4)} disabled={!projectId || creatingProject || showProjectForm} className="min-h-10 rounded-xl bg-[#164b2d] px-7 py-2.5 font-semibold text-white shadow-sm transition hover:bg-[#22633e] disabled:opacity-50 dark:bg-[#2d7047]">Continue <span aria-hidden="true">→</span></button>
                 </div>
               </div>
             </motion.div>
@@ -601,7 +917,7 @@ export default function NewSurvey() {
                     <p className="text-[10px] font-semibold uppercase tracking-wide text-[#79877c] dark:text-gray-400">Selected material</p>
                     <p className="truncate font-archivo text-base font-bold text-[#243229] dark:text-white">{materialTypeLabel(typeValue) || "Custom material"}</p>
                   </div>
-                  <button type="button" onClick={() => setStep(1)} className="min-h-9 rounded-lg border border-[#b8c9b9] bg-white px-4 text-xs font-semibold text-[#315f3d] transition hover:bg-[#edf4e9] dark:border-white/15 dark:bg-[#17241b] dark:text-[#b9d9bf]">Change</button>
+                  <button type="button" onClick={() => goToStep(1)} className="min-h-9 rounded-lg border border-[#b8c9b9] bg-white px-4 text-xs font-semibold text-[#315f3d] transition hover:bg-[#edf4e9] dark:border-white/15 dark:bg-[#17241b] dark:text-[#b9d9bf]">Change</button>
                 </div>
 
                 {/* Amount / Unit fields */}
@@ -636,6 +952,17 @@ export default function NewSurvey() {
                     className="h-10 w-full rounded-xl border border-[#d7ded5] bg-white px-3 text-sm font-semibold outline-none transition focus:border-[#4f8b60] focus:ring-2 focus:ring-[#4f8b60]/15 dark:border-steel-700 dark:bg-black dark:text-white"
                     placeholder="e.g. 10"
                   />
+                  {Number(quantity) > 0 && (
+                    <div className="mt-2 flex items-center justify-between rounded-xl bg-amber-500/10 px-3 py-1.5 text-xs text-amber-900 border border-amber-500/20 dark:bg-amber-950/30 dark:border-amber-900/40 dark:text-amber-200">
+                      <div className="flex items-center gap-1.5 font-medium">
+                        <span>🚚 Vehicle Sizing:</span>
+                        <span className="font-bold">{recommendTransportForWeight(Number(quantity)).primary}</span>
+                      </div>
+                      <span className="text-[10px] text-amber-800/80 dark:text-amber-400">
+                        (~{quantity} tonnes)
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Commercial Specifications & Availability Card */}
@@ -739,6 +1066,30 @@ export default function NewSurvey() {
                   </div>
                 </div>
 
+                {/* Dynamic AI Material Specification Question Chips in Step 2 */}
+                <div className="sm:col-span-2">
+                  <DynamicMaterialSpecQuestionChips
+                    materialInput={type === CUSTOM_TYPE ? (customName.trim() || "Salvaged Material") : type}
+                    selectedSpecs={specifications}
+                    onSelectionChange={(specs, badges) => {
+                      setSpecifications(specs);
+                      setSpecificationBadges(badges.map((b) => b.badgeText));
+                    }}
+                  />
+
+                  {/* Direct Reuse vs Downcycling Tier Preview */}
+                  <AssetReuseTierBadge
+                    material={{
+                      type: type === CUSTOM_TYPE ? (customName.trim() || "Salvaged Material") : type,
+                      name: customName.trim() || type,
+                      specifications,
+                    }}
+                    showSlogan
+                    showValueBenchmark
+                    className="mt-3"
+                  />
+                </div>
+
                 {/* Supplementary Survey Details (Collapsible) */}
                 <details className="sm:col-span-2 rounded-xl border border-[#e2e7df] bg-white px-4 py-3 dark:border-white/10 dark:bg-white/[0.02]">
                   <summary className="cursor-pointer text-xs font-semibold text-[#35443a] dark:text-gray-200">
@@ -762,7 +1113,7 @@ export default function NewSurvey() {
               </div>
 
               <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-                <button onClick={() => setStep(1)} className="min-h-10 rounded-xl px-4 font-semibold text-[#536559] transition hover:bg-[#eff3ec] dark:text-gray-300 dark:hover:bg-white/5">Back</button>
+                <button type="button" onClick={() => goToStep(1)} className="min-h-10 rounded-xl px-4 font-semibold text-[#536559] transition hover:bg-[#eff3ec] dark:text-gray-300 dark:hover:bg-white/5">Back</button>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
@@ -781,7 +1132,7 @@ export default function NewSurvey() {
                   >
                     ⚡ Quick Publish (Fixed Terms)
                   </button>
-                  <button onClick={() => setStep(3)} className="min-h-10 rounded-xl bg-[#164b2d] px-7 py-2.5 font-semibold text-white shadow-sm transition hover:bg-[#22633e] dark:bg-[#2d7047]">Continue to Location (Step 3) <span aria-hidden="true">→</span></button>
+                  <button type="button" onClick={() => goToStep(3)} className="min-h-10 rounded-xl bg-[#164b2d] px-7 py-2.5 font-semibold text-white shadow-sm transition hover:bg-[#22633e] dark:bg-[#2d7047]">Continue to Location (Step 3) <span aria-hidden="true">→</span></button>
                 </div>
               </div>
             </motion.div>
@@ -873,8 +1224,31 @@ export default function NewSurvey() {
               </div>
               </div>
 
+              {/* AI Photo-to-Tonnage & Vehicle Sizing Triage */}
+              {evidence.some((ev) => ev.kind === "site-photo") && (
+                <div className="mt-5">
+                  <PhotoVolumeTriageCard
+                    materialType={typeValue}
+                    filename={evidence.find((ev) => ev.kind === "site-photo")?.label}
+                    onApplyEstimate={(recT, minT, maxT) => {
+                      setQuantity(String(recT));
+                      setRangeMin(String(minT));
+                      setRangeMax(String(maxT));
+                      setUnit("tonnes");
+                      setConversionFactor("1");
+                      setTriageApplied(true);
+                    }}
+                  />
+                  {triageApplied && (
+                    <div className="mt-2.5 flex items-center gap-2 rounded-xl bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 border border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300">
+                      <span>✓ Applied ~{quantity} tonnes (range {rangeMin}–{rangeMax}t) to listing details (Step 2).</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-                <button onClick={() => setStep(3)} className="min-h-10 rounded-xl px-4 font-semibold text-[#536559] transition hover:bg-[#eff3ec] dark:text-gray-300 dark:hover:bg-white/5">Back</button>
+                <button type="button" onClick={() => goToStep(3)} className="min-h-10 rounded-xl px-4 font-semibold text-[#536559] transition hover:bg-[#eff3ec] dark:text-gray-300 dark:hover:bg-white/5">Back</button>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
@@ -884,7 +1258,7 @@ export default function NewSurvey() {
                   >
                     {isSavingDraft ? "Saving…" : "Save as Draft"}
                   </button>
-                  <button onClick={() => setStep(5)} disabled={evidence.length === 0} className="min-h-10 rounded-xl bg-[#164b2d] px-7 py-2.5 font-semibold text-white shadow-sm transition hover:bg-[#22633e] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#2d7047]">Continue <span aria-hidden="true">→</span></button>
+                  <button type="button" onClick={() => goToStep(5)} disabled={evidence.length === 0} className="min-h-10 rounded-xl bg-[#164b2d] px-7 py-2.5 font-semibold text-white shadow-sm transition hover:bg-[#22633e] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#2d7047]">Continue <span aria-hidden="true">→</span></button>
                 </div>
               </div>
             </motion.div>
@@ -942,6 +1316,24 @@ export default function NewSurvey() {
                       <dd className="mt-1 inline-flex items-center gap-1.5 text-sm font-bold text-[#28613c] dark:text-white">♻ Reusable Asset</dd>
                     </div>
                   )}
+                  {specificationBadges.length > 0 && (
+                    <div className="col-span-2 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 dark:border-emerald-900/40 dark:bg-emerald-950/20 sm:col-span-3">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-emerald-800 dark:text-emerald-300">
+                        AI Verified Specifications (Zero Hardcoding)
+                      </dt>
+                      <dd className="mt-1.5 flex flex-wrap gap-1.5">
+                        {specificationBadges.map((badge, idx) => (
+                          <span
+                            key={idx}
+                            className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-white px-2 py-0.5 text-xs font-bold text-emerald-900 shadow-2xs dark:border-emerald-700 dark:bg-emerald-950 dark:text-emerald-200"
+                          >
+                            <span>🏷️</span>
+                            <span>{badge}</span>
+                          </span>
+                        ))}
+                      </dd>
+                    </div>
+                  )}
                   {surveyNotes.trim() && <div className="col-span-2 rounded-xl border border-[#e2e7df] bg-[#f8f9f6] p-3 dark:border-white/10 dark:bg-white/[0.025] sm:col-span-3"><dt className="text-[10px] font-semibold uppercase tracking-wide text-[#879188]">Survey notes</dt><dd className="mt-1 text-sm text-[#536559] dark:text-gray-300">{surveyNotes.trim()}</dd></div>}
                 </dl>
               </div>
@@ -966,7 +1358,7 @@ export default function NewSurvey() {
 
               {validationError && <p role="alert" className="mt-4 text-sm text-error-500">{validationError}</p>}
               <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-                <button onClick={() => setStep(4)} className="min-h-10 rounded-xl px-4 font-semibold text-[#536559] transition hover:bg-[#eff3ec] dark:text-gray-300 dark:hover:bg-white/5">Back</button>
+                <button type="button" onClick={() => goToStep(4)} className="min-h-10 rounded-xl px-4 font-semibold text-[#536559] transition hover:bg-[#eff3ec] dark:text-gray-300 dark:hover:bg-white/5">Back</button>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
@@ -1024,6 +1416,8 @@ export default function NewSurvey() {
             </motion.div>
           )}
         </AnimatePresence>
+        </>
+        )}
       </div>
     </div>
   );

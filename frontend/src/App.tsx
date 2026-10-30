@@ -66,6 +66,9 @@ const WorkspaceSelector = lazy(
 const PhonePaymentApproval = lazy(
   () => import("./pages/app/PhonePaymentApproval"),
 );
+const DriverTransporterView = lazy(
+  () => import("./pages/app/DriverTransporterView"),
+);
 const AdminProtectedRoute = lazy(() => import("./components/admin/AdminProtectedRoute"));
 const AdminRoleRoute = lazy(() => import("./components/admin/AdminRoleRoute"));
 const AdminLayout = lazy(() => import("./components/admin/AdminLayout"));
@@ -179,6 +182,11 @@ export default function App() {
 
               {/* Public Phone UPI Payment Approval */}
               <Route path="/pay/:reference" element={<PhonePaymentApproval />} />
+
+              {/* Zero-Login Transporter / Driver Magic Web Link */}
+              <Route path="/t/:token" element={<DriverTransporterView />} />
+              <Route path="/t" element={<DriverTransporterView />} />
+              <Route path="/driver/:token" element={<DriverTransporterView />} />
 
               {/* Auth */}
               <Route path="/sign-in" element={<SignIn />} />

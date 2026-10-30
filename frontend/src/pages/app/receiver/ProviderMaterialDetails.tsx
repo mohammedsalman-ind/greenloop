@@ -80,6 +80,8 @@ export default function ProviderMaterialDetails() {
     ? "IS 3629 Graded"
     : "IS Standard Verified";
 
+  const specBadges: string[] = listing.specificationBadges || passport?.specificationBadges || [];
+
   return (
     <main className="mx-auto max-w-[1400px] px-4 pb-20 pt-4 sm:px-6 lg:px-8">
       <PageMeta
@@ -203,6 +205,24 @@ export default function ProviderMaterialDetails() {
               <p className="mt-1 font-mono text-sm text-[#4b6151] dark:text-steel-300">
                 Specifications: {listing.dimensions}
               </p>
+            )}
+
+            {/* Dynamic AI Specification Badges */}
+            {specBadges.length > 0 && (
+              <div className="mt-2.5 flex flex-wrap gap-1.5 items-center">
+                <span className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+                  ✨ AI Verified Specifications:
+                </span>
+                {specBadges.map((badge, idx) => (
+                  <span
+                    key={idx}
+                    className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs font-bold text-emerald-900 shadow-2xs dark:border-emerald-700 dark:bg-emerald-950 dark:text-emerald-200"
+                  >
+                    <span>🏷️</span>
+                    <span>{badge}</span>
+                  </span>
+                ))}
+              </div>
             )}
 
             {/* Fact Grid */}
@@ -394,6 +414,46 @@ export default function ProviderMaterialDetails() {
               <div className="flex justify-between text-steel-600 dark:text-steel-300">
                 <span>Delivery Corridor:</span>
                 <span>{listing.location} → {user?.location || "Pune West"}</span>
+              </div>
+            </div>
+
+            {/* Real-World Indian Logistics: 2 Options */}
+            <div className="mt-4 rounded-2xl border border-steel-200 bg-steel-50/70 p-3.5 dark:border-steel-800 dark:bg-steel-900/40 text-xs">
+              <div className="flex items-center justify-between font-bold text-ink-900 dark:text-white mb-2">
+                <span>Logistics Options Available</span>
+                <span className="text-[10px] text-emerald-800 dark:text-emerald-300 font-bold bg-emerald-100/70 dark:bg-emerald-950/70 px-2 py-0.5 rounded-full">
+                  70% Indian Deals are Ex-Site
+                </span>
+              </div>
+              
+              <div className="space-y-2">
+                <div className="flex items-start justify-between rounded-xl bg-white p-2.5 border border-steel-200/80 shadow-2xs dark:bg-[#152319] dark:border-steel-700">
+                  <div>
+                    <div className="flex items-center gap-1.5 font-bold text-ink-900 dark:text-white">
+                      <span>🏗️ 1. Ex-Site / Ex-Yard</span>
+                      <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200 dark:bg-emerald-950">
+                        ₹0 Fee
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-steel-500 dark:text-steel-400 mt-0.5">
+                      Buyer brings own vehicle (Tata Ace / truck / dumper) to yard gate.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-start justify-between rounded-xl bg-white p-2.5 border border-steel-200/80 shadow-2xs dark:bg-[#152319] dark:border-steel-700">
+                  <div>
+                    <div className="flex items-center gap-1.5 font-bold text-ink-900 dark:text-white">
+                      <span>🚚 2. Delivered to Site</span>
+                      <span className="text-[10px] font-bold text-steel-700 dark:text-steel-300 bg-steel-100 px-1.5 py-0.2 rounded dark:bg-steel-800">
+                        Base ₹2,000 + ₹60/km
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-steel-500 dark:text-steel-400 mt-0.5">
+                      Seller arranges transit. Distance-based calculation, never a flat ₹20,000.
+                    </p>
+                  </div>
+                </div>
               </div>
             </div>
 

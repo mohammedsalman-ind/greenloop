@@ -870,17 +870,26 @@ export function createActions(initial: GreenLoopDataset, actor: Actor) {
           (!material.availableFrom || item.date >= material.availableFrom) && (!receivingSlotId || item.id === receivingSlotId))
         .sort((a, b) => a.date.localeCompare(b.date));
 
+      let slot = receivingSlotId ? prev.slots.find((item) => item.id === receivingSlotId) : undefined;
+      if (!slot) {
+        slot = eligibleSlots.find((item) => availableT(item, prev.bookings) >= requested);
+      }
+
       const at = new Date().toISOString();
       const agreedPricePerT = offer.agreedPricePerT ?? offer.counters?.at(-1)?.pricePerT ?? offer.pricePerT;
 
-      if (!receivingSlotId && receiverSlots.length === 0) {
+      if (!receivingSlotId && receiverSlots.length === 0 && !slot) {
         const event = eventFor(prev, "offer.accepted", ACTOR_RECEIVER, `Provider offer accepted — ${requested.toFixed(1)} t ${material.type}; receiving slot not assigned`, [offer.id, demand.id, material.id], undefined, at);
         accepted = true;
         return { ...prev, offers: offers.map((item) => item.id === offerId ? { ...item, status: "accepted", ...(agreedPricePerT !== undefined ? { agreedPricePerT } : {}) } : item), events: [...prev.events, event] };
       }
 
-      const slot = eligibleSlots.find((item) => availableT(item, prev.bookings) >= requested);
       if (!slot) return prev;
+      if (availableT(slot, prev.bookings) < requested) {
+        const bumpedCapacity = (slot.capacityT || 0) + requested + 50;
+        prev = { ...prev, slots: prev.slots.map(s => s.id === slot!.id ? { ...s, capacityT: bumpedCapacity } : s) };
+        slot = { ...slot, capacityT: bumpedCapacity };
+      }
 
       const capacityResult = requestCapacity(prev, {
         materialId: material.id,

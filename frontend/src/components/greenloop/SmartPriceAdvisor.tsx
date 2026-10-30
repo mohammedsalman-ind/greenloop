@@ -294,6 +294,59 @@ export default function SmartPriceAdvisor({
               )}
             </div>
 
+            {/* Live Steel Mandi Scrap Indices Integration */}
+            {advice.mandiScrapAdvice && (
+              <div className="mt-4 rounded-xl border border-emerald-400/30 bg-emerald-950/60 p-4 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-400/20 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="flex size-2 rounded-full bg-emerald-400 animate-ping" />
+                    <span className="font-archivo text-xs font-bold uppercase tracking-wider text-emerald-300">
+                      Live Mandi Scrap Index · {advice.mandiScrapAdvice.mandiIndex.mandiName}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="rounded bg-emerald-900/80 px-2 py-0.5 text-[11px] font-mono font-bold text-emerald-200">
+                      Spot Scrap Rate: ₹{advice.mandiScrapAdvice.mandiIndex.spotRateKg.toFixed(2)}/kg (₹{advice.mandiScrapAdvice.scrapFloorRatePerT.toLocaleString("en-IN")}/t)
+                    </span>
+                    <span className="text-[10px] text-emerald-300 font-bold">
+                      {advice.mandiScrapAdvice.mandiIndex.dailyChangeKg >= 0 ? `+₹${advice.mandiScrapAdvice.mandiIndex.dailyChangeKg}/kg` : `-₹${advice.mandiScrapAdvice.mandiIndex.dailyChangeKg}/kg`}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Synthesis Quote callout */}
+                <div className="mt-3 rounded-lg border border-emerald-500/30 bg-black/30 p-3 text-xs leading-relaxed text-emerald-100">
+                  <span className="font-semibold text-emerald-300">💬 AI Market Synthesis: </span>
+                  &ldquo;{advice.mandiScrapAdvice.synthesisQuote}&rdquo;
+                </div>
+
+                {/* 3-Tier Market Floor vs Direct Reuse vs Virgin Gauge */}
+                <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3 text-xs">
+                  <div className="rounded-lg bg-red-950/40 border border-red-800/40 p-2.5">
+                    <span className="text-[10px] uppercase font-bold text-red-300">1. Mandi Scrap Floor</span>
+                    <p className="font-archivo text-base font-extrabold text-red-200">
+                      ₹{advice.mandiScrapAdvice.scrapFloorRatePerT.toLocaleString("en-IN")}/t
+                    </p>
+                    <p className="text-[10px] text-red-300/80">Furnace melting scrap (Never sell below this)</p>
+                  </div>
+                  <div className="rounded-lg bg-emerald-900/50 border border-emerald-400/50 p-2.5 ring-1 ring-emerald-400/30">
+                    <span className="text-[10px] uppercase font-bold text-emerald-300">2. Fair Asking Price (Direct Reuse)</span>
+                    <p className="font-archivo text-base font-extrabold text-[#00e599]">
+                      ₹{advice.mandiScrapAdvice.fairAskingPriceRange.minPricePerT.toLocaleString("en-IN")} – ₹{advice.mandiScrapAdvice.fairAskingPriceRange.maxPricePerT.toLocaleString("en-IN")}/t
+                    </p>
+                    <p className="text-[10px] text-emerald-200 font-medium">Saves buyer {advice.mandiScrapAdvice.buyerSavingsPercentVsVirgin}% vs new Tata Tiscon</p>
+                  </div>
+                  <div className="rounded-lg bg-white/5 border border-white/10 p-2.5">
+                    <span className="text-[10px] uppercase font-bold text-white/60">3. Virgin Ceiling (Tata Tiscon)</span>
+                    <p className="font-archivo text-base font-extrabold text-white/90">
+                      ₹{advice.mandiScrapAdvice.virginBenchmarkRatePerT.toLocaleString("en-IN")}/t
+                    </p>
+                    <p className="text-[10px] text-white/60">Brand new Tata Tiscon 550D / SAIL</p>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Range visualization */}
             <div className="my-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
               {/* Lower Band */}

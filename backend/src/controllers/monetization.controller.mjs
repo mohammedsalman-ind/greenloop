@@ -7,6 +7,7 @@ export function createMonetizationController(service) {
     if(req.method==='GET'&&path==='/api/monetization/me')result=service.entitlement(user);
     else if(req.method==='GET'&&path==='/api/monetization/advanced')result=service.advancedReport(user);
     else if(req.method==='POST'&&path==='/api/monetization/premium')result=service.createPremiumAttempt(user);
+    else if(req.method==='POST'&&path==='/api/monetization/corporate-compliance')result=service.createCorporateComplianceAttempt(user);
     else if(req.method==='POST'&&path==='/api/monetization/sponsorship'){const body=await readJsonBody(req);result=service.createSponsorship(user,body.materialId,body.days);}
     else if(req.method==='POST'&&path==='/api/monetization/mock/webhook')result=service.recordWebhook(await readRawBody(req),req.headers['x-mock-provider-signature']);
     else if(req.method==='POST'&&params?.id&&path.endsWith('/participation'))result=service.joinAuction(user,params.id);

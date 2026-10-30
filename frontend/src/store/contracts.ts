@@ -56,7 +56,7 @@ export interface GreenLoopStoreValue {
   rescheduleRequestAction: (bookingId: string, slotId: string) => Promise<boolean>;
   receiveLoadAction: (bookingId: string, actualT: number, evidence: Evidence[]) => Promise<boolean>;
   verifyLoadAction: (verificationId: string, acceptedT: number, rejectedT: number, rejectReason?: string) => Promise<boolean>;
-  directOrderMaterialAction: (input: { materialId: string; quantityT: number; deliveryDate?: string; destination?: string; notes?: string; idempotencyKey?: string }) => Promise<Booking | null>;
+  directOrderMaterialAction: (input: { materialId: string; quantityT: number; deliveryDate?: string; destination?: string; notes?: string; idempotencyKey?: string; deliveryMode?: string; deliveryFee?: number; distanceKm?: number }) => Promise<Booking | null>;
   createPaymentAttemptAction: (input: string | { bookingId: string; method?: "upi" | "card" | "netbanking"; simulateOutcome?: "captured" | "failed" | "manual" }) => Promise<BookingPayment | null>;
   disputePaymentAction: (bookingId: string, reason: string) => Promise<boolean>;
   addMaterialEvidenceAction: (materialId: string, item: Evidence) => Promise<MaterialPassport | null>;

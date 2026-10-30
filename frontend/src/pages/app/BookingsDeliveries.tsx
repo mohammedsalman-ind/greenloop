@@ -167,7 +167,7 @@ export function OrderCompactSummaryCard({
         }
       }}
       className={cn(
-        "group/compact flex items-center gap-3.5 rounded-2xl border p-3 transition-all duration-200 cursor-pointer text-start select-none shadow-2xs hover:shadow-xs",
+        "group/compact flex items-center gap-3.5 rounded-2xl border p-3 h-[88px] transition-all duration-200 cursor-pointer text-start select-none shadow-2xs hover:shadow-xs",
         isSelected
           ? "border-emerald-600 bg-emerald-50/20 ring-2 ring-emerald-600/40 dark:border-emerald-500 dark:bg-emerald-950/30"
           : "border-gray-200/90 bg-white hover:border-gray-300 dark:border-steel-800 dark:bg-[#16271e]"
@@ -184,12 +184,12 @@ export function OrderCompactSummaryCard({
 
       <div className="flex flex-1 flex-col justify-between self-stretch min-w-0 py-0.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="font-archivo text-sm font-bold text-gray-900 dark:text-white">
+          <span className="font-archivo text-sm font-bold text-gray-900 dark:text-white whitespace-nowrap">
             {booking.id}
           </span>
           <span
             className={cn(
-              "rounded-full px-2.5 py-0.5 text-[11px] font-semibold tracking-tight shrink-0",
+              "rounded-full px-2.5 py-0.5 text-[11px] font-semibold tracking-tight shrink-0 whitespace-nowrap",
               statusInfo.tone === "emerald"
                 ? "bg-[#dcfce7] text-[#166534] dark:bg-emerald-950/70 dark:text-emerald-300"
                 : statusInfo.tone === "blue"
@@ -210,7 +210,7 @@ export function OrderCompactSummaryCard({
         </p>
 
         <div className="flex items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
-          <span>{booking.tonnesT} tonnes</span>
+          <span className="font-semibold text-gray-700 dark:text-gray-300">{booking.tonnesT} t</span>
           <span>{dateFormatted}</span>
         </div>
       </div>
@@ -485,7 +485,26 @@ export default function BookingsDeliveries() {
               </label>
             </div>
 
-            {/* Compact Order Summary Cards Grid */}
+            {/* Action Required: Awaiting Schedule Section */}
+            {visibleAwaitingOffers.length > 0 && (
+              <div className="mb-8 space-y-3.5">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex size-6 items-center justify-center rounded-full bg-amber-100 text-amber-800 text-xs font-bold dark:bg-amber-950/60 dark:text-amber-300">
+                    {visibleAwaitingOffers.length}
+                  </span>
+                  <h2 className="font-archivo text-base font-bold text-gray-900 dark:text-white">
+                    Action Required: Accepted Offers Awaiting Delivery Schedule
+                  </h2>
+                </div>
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  {visibleAwaitingOffers.map((offer) => (
+                    <AwaitingScheduleCard key={offer.id} offer={offer} receiverWorkspace={activeWorkspace === "receiver"} />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Confirmed Orders Grid */}
             {visibleBookings.length === 0 && visibleAwaitingOffers.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-[#d8d6ce] bg-white/70 px-6 py-16 text-center dark:border-steel-700 dark:bg-white/[0.02]">
                 <span className="mx-auto mb-3.5 flex size-12 items-center justify-center rounded-2xl bg-[#edf5ee] text-[#2c6e43] dark:bg-[#253d2e] dark:text-[#8ee2a2]">
@@ -503,24 +522,30 @@ export default function BookingsDeliveries() {
                 </p>
               </div>
             ) : (
-              <motion.div
-                aria-label="Orders list"
-                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"
-                initial={reduceMotion ? false : "hidden"}
-                animate="show"
-                variants={{ hidden: {}, show: { transition: { staggerChildren: 0.04 } } }}
-              >
-                {visibleAwaitingOffers.map((offer) => (
-                  <AwaitingScheduleCard key={offer.id} offer={offer} receiverWorkspace={activeWorkspace === "receiver"} />
-                ))}
-                {visibleBookings.map((facts) => (
-                  <OrderCompactSummaryCard
-                    key={facts.booking.id}
-                    facts={facts}
-                    onClick={() => handleOrderSelect(facts.booking.id)}
-                  />
-                ))}
-              </motion.div>
+              visibleBookings.length > 0 && (
+                <div className="space-y-3.5">
+                  {visibleAwaitingOffers.length > 0 && (
+                    <h3 className="font-archivo text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 pt-1">
+                      Confirmed Orders & Deliveries ({visibleBookings.length})
+                    </h3>
+                  )}
+                  <motion.div
+                    aria-label="Orders list"
+                    className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 items-start"
+                    initial={reduceMotion ? false : "hidden"}
+                    animate="show"
+                    variants={{ hidden: {}, show: { transition: { staggerChildren: 0.04 } } }}
+                  >
+                    {visibleBookings.map((facts) => (
+                      <OrderCompactSummaryCard
+                        key={facts.booking.id}
+                        facts={facts}
+                        onClick={() => handleOrderSelect(facts.booking.id)}
+                      />
+                    ))}
+                  </motion.div>
+                </div>
+              )
             )}
           </div>
         </>

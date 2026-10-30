@@ -8,10 +8,17 @@ export function createSecurityMiddleware({ allowedOrigins }) {
       res.setHeader('Referrer-Policy', 'same-origin');
       if (!['GET', 'HEAD'].includes(req.method)) {
         const webhookPath = new URL(req.url, 'http://localhost').pathname;
-        const providerWebhook = webhookPath === '/api/payments/mock/webhook' || webhookPath === '/api/monetization/mock/webhook' || webhookPath.startsWith('/api/payments/session/');
+        const providerWebhook =
+          webhookPath === '/api/payments/mock/webhook' ||
+          webhookPath === '/api/monetization/mock/webhook' ||
+          webhookPath.startsWith('/api/payments/session/') ||
+          webhookPath.startsWith('/api/driver/') ||
+          webhookPath.startsWith('/api/whatsapp/');
         if (!providerWebhook) requireThat(req.headers['x-greenloop-client'] === 'web', 'Missing request verification header.', 403);
         if (req.headers.origin) requireThat(allowedOrigins.has(req.headers.origin), 'Origin is not allowed.', 403);
-        requireThat((req.headers['content-type'] ?? '').startsWith('application/json'), 'Send JSON requests.', 415);
+        if (!providerWebhook) {
+          requireThat((req.headers['content-type'] ?? '').startsWith('application/json'), 'Send JSON requests.', 415);
+        }
       }
       const path = new URL(req.url, 'http://localhost').pathname;
       if (path.startsWith('/api/auth/')) {

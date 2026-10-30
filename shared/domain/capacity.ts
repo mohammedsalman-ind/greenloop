@@ -34,8 +34,9 @@ import type {
 } from "./types.ts";
 import { evaluatePassportCompliance, getCategoryEvidenceRequirements } from "./compliance.ts";
 import { calculateTransportCostPerT } from "./landedCost.ts";
+import { evaluateEconomicViability, getEconomicViabilityRule } from "./economicRadius.ts";
 
-export { evaluatePassportCompliance, getCategoryEvidenceRequirements };
+export { evaluatePassportCompliance, getCategoryEvidenceRequirements, evaluateEconomicViability, getEconomicViabilityRule };
 
 // ---------------------------------------------------------------------------
 // Capacity arithmetic
@@ -271,6 +272,7 @@ export interface MatchFilterState {
   requireEvidence?: boolean;
   requireLabReport?: boolean;
   requireVerifiedPassport?: boolean;
+  enforceEconomicRadius?: boolean;
   specifications?: string;
 }
 
@@ -368,9 +370,16 @@ export function evaluateMatch(
     deliveryNote = "Long-haul transit (>300 km); requires transport permit and multi-driver scheduling.";
   }
 
+  const rule = getEconomicViabilityRule(matType);
+  const economicViability = evaluateEconomicViability(computedDistance, matType, matPrice);
+  out.economicViability = economicViability;
+
   if (filters?.maxDistanceKm && computedDistance > filters.maxDistanceKm) {
     deliveryFeasible = false;
     deliveryNote = `Transit distance (${computedDistance} km) exceeds maximum limit (${filters.maxDistanceKm} km).`;
+  } else if (filters?.enforceEconomicRadius && !economicViability.isViable) {
+    deliveryFeasible = false;
+    deliveryNote = `Transit distance (${computedDistance} km) exceeds economic viability cutoff (${rule.recommendedCutoffKm} km). ${rule.dieselCapExplanation}`;
   }
 
   out.deliveryFeasibility = {
@@ -670,6 +679,35 @@ export function evaluateMatch(
     });
   }
 
+  // Check: Economic Viability Radius (Weight-to-Value Ratio)
+  if (filters?.enforceEconomicRadius) {
+    if (!economicViability.isViable) {
+      checks.push({
+        id: "economic_viability_radius",
+        name: "Economic Viability Radius",
+        status: "failed",
+        mandatory: true,
+        details: `Economic Viability Radius: Transit distance (${computedDistance} km) exceeds the ${rule.recommendedCutoffKm} km cutoff for ${matType}. Diesel freight represents ${economicViability.freightValueRatioPct}% of material value.`,
+      });
+    } else {
+      checks.push({
+        id: "economic_viability_radius",
+        name: "Economic Viability Radius",
+        status: "passed",
+        mandatory: true,
+        details: `Economic Viability Radius: Transit distance (${computedDistance} km) is within the ${rule.recommendedCutoffKm} km economic radius.`,
+      });
+    }
+  } else if (!economicViability.isViable) {
+    checks.push({
+      id: "economic_viability_radius",
+      name: "Economic Viability Radius",
+      status: "warning",
+      mandatory: false,
+      details: economicViability.warning || `Economic Viability Radius: Transit distance (${computedDistance} km) exceeds recommended ${rule.recommendedCutoffKm} km limit.`,
+    });
+  }
+
   out.complianceChecks = checks;
 
   // Mandatory eligibility evaluation: NEVER let high score override failed requirement!
@@ -764,15 +802,24 @@ export function evaluateMatch(
     };
   }
 
-  const proximity = isDistanceKnown === false ? 0.0 : clamp01(1 - computedDistance / 80);
+  const proximity = isDistanceKnown === false ? 0.0 : clamp01(1 - computedDistance / Math.max(rule.maxViableDistanceKm, 1));
   if (out.factors) {
     out.factors.proximity = {
       value: isDistanceKnown === false ? "Unknown" : `${computedDistance} km`,
       score: proximity,
       impact: isDistanceKnown === false ? "unknown" : proximity >= 0.5 ? "positive" : "negative",
-      reason: isDistanceKnown === false ? "Location is unavailable, so distance could not be evaluated; no proximity score awarded." : "Distance relative to the 80km standard.",
+      reason: isDistanceKnown === false
+        ? "Location is unavailable, so distance could not be evaluated; no proximity score awarded."
+        : `Distance relative to the ${rule.recommendedCutoffKm}km economic viability cutoff for ${matType}.`,
     };
     out.factors.distance = out.factors.proximity;
+
+    out.factors.economicViability = {
+      value: `${computedDistance} km / max ${rule.recommendedCutoffKm} km (${economicViability.freightValueRatioPct}% freight)`,
+      score: economicViability.status === "viable" ? 1.0 : economicViability.status === "marginal" ? 0.5 : 0.0,
+      impact: economicViability.status === "viable" ? "positive" : economicViability.status === "marginal" ? "neutral" : "negative",
+      reason: economicViability.advice,
+    };
 
     out.factors.compatibility = {
       value: isTypeAccepted ? `${matType} accepted (Grade ${matGrade})` : `${matType} unaccepted`,

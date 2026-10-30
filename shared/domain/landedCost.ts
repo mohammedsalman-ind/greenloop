@@ -1,4 +1,10 @@
 import type { MaterialTypeKey } from "./types.ts";
+import {
+  calculateDelhiEcc,
+  evaluateDelhiCurfew,
+  type DelhiEccResult,
+  type DelhiCurfewEvaluation,
+} from "./delhiMcdCurfew.ts";
 
 export interface VirginMaterialBenchmark {
   materialType: MaterialTypeKey;
@@ -35,6 +41,9 @@ export interface LandedCostInput {
   otherCostLabel?: string;
   materialId?: string;
   destination?: string;
+  origin?: string;
+  vehicleType?: string;
+  includeDelhiEcc?: boolean;
 }
 
 export type LandedCostStatus = "complete" | "pricing_pending" | "benchmark_unavailable" | "cost_premium";
@@ -44,6 +53,10 @@ export interface LandedCostCalculation {
   materialType: string;
   quantityT: number;
   destination?: string;
+  origin?: string;
+  vehicleType?: string;
+  delhiEcc?: DelhiEccResult;
+  delhiCurfew?: DelhiCurfewEvaluation;
 
   // Reusable Landed Cost Breakdown
   items: LandedCostItem[];
@@ -233,7 +246,34 @@ export function calculateLandedCost(input: LandedCostInput): LandedCostCalculati
     ? input.otherCostPerT
     : 0;
 
-  const reusableLogisticsPerT = Math.round((transportRate + handlingRate + testingRate + otherRate) * 100) / 100;
+  // Delhi MCD Curfew & ECC Green Tax Calculation
+  // If caller explicitly provides transportCostPerT (a manual custom quote), do not auto-add ECC unless includeDelhiEcc is set
+  const isCustomTransportQuote = typeof input.transportCostPerT === "number" && Number.isFinite(input.transportCostPerT) && input.transportCostPerT >= 0;
+  const shouldApplyEcc = input.includeDelhiEcc ?? (!isCustomTransportQuote);
+
+  const delhiEcc = input.destination && shouldApplyEcc
+    ? calculateDelhiEcc({
+        destination: input.destination,
+        origin: input.origin,
+        vehicleType: input.vehicleType,
+        payloadTonnes: quantityT,
+      })
+    : undefined;
+
+  const delhiCurfew = input.destination
+    ? evaluateDelhiCurfew({
+        destination: input.destination,
+        origin: input.origin,
+        vehicleType: input.vehicleType,
+        payloadTonnes: quantityT,
+      })
+    : undefined;
+
+  const eccRatePerT = delhiEcc?.isApplicable && delhiEcc.eccTaxRupees > 0 && quantityT > 0
+    ? Math.round((delhiEcc.eccTaxRupees / quantityT) * 100) / 100
+    : 0;
+
+  const reusableLogisticsPerT = Math.round((transportRate + handlingRate + testingRate + otherRate + eccRatePerT) * 100) / 100;
   const reusableLandedCostPerT = hasPrice ? Math.round((pricePerT! + reusableLogisticsPerT) * 100) / 100 : null;
   const reusableTotalCost = hasPrice ? Math.round((reusableLandedCostPerT! * quantityT) * 100) / 100 : null;
 
@@ -299,6 +339,18 @@ export function calculateLandedCost(input: LandedCostInput): LandedCostCalculati
     });
   }
 
+  if (delhiEcc && delhiEcc.isApplicable && delhiEcc.eccTaxRupees > 0) {
+    items.push({
+      key: "other",
+      label: "Delhi MCD Green Tax (ECC Cess)",
+      ratePerT: eccRatePerT,
+      totalCost: delhiEcc.eccTaxRupees,
+      missing: false,
+      isEstimated: false,
+      note: `${delhiEcc.categoryLabel} entry cess collected at Delhi border toll plazas (Kundli / Rajokri / Badarpur / DND).`,
+    });
+  }
+
   // Virgin Benchmark Comparison
   const benchmark = getVirginBenchmark(input.materialType);
   const virginBaseRatePerT = benchmark ? benchmark.pricePerT : null;
@@ -343,6 +395,10 @@ export function calculateLandedCost(input: LandedCostInput): LandedCostCalculati
     materialType: input.materialType,
     quantityT,
     destination: input.destination,
+    origin: input.origin,
+    vehicleType: input.vehicleType,
+    delhiEcc,
+    delhiCurfew,
 
     items,
     reusableBaseRatePerT: pricePerT,

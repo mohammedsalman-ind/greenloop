@@ -188,7 +188,7 @@ export function openDatabase(dataDir) {
     );
     CREATE INDEX IF NOT EXISTS auction_awards_auction ON auction_awards(auction_id, awarded_at DESC);
     CREATE TABLE IF NOT EXISTS monetization_payment_attempts (
-      id TEXT PRIMARY KEY, payer_user_id TEXT NOT NULL, product_type TEXT NOT NULL CHECK(product_type IN ('premium_subscription','sponsored_listing','auction_hosting','auction_participation')),
+      id TEXT PRIMARY KEY, payer_user_id TEXT NOT NULL, product_type TEXT NOT NULL CHECK(product_type IN ('premium_subscription','sponsored_listing','auction_hosting','auction_participation','corporate_compliance_subscription')),
       target_id TEXT, amount_minor INTEGER NOT NULL CHECK(amount_minor > 0), currency TEXT NOT NULL CHECK(currency='INR'),
       provider_name TEXT NOT NULL, provider_reference TEXT NOT NULL UNIQUE, qr_payload TEXT NOT NULL,
       status TEXT NOT NULL CHECK(status IN ('pending','paid','failed','refund_pending','refunded')),
@@ -201,7 +201,7 @@ export function openDatabase(dataDir) {
       received_at TEXT NOT NULL, payload_sha256 TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS premium_entitlements (
-      user_id TEXT PRIMARY KEY, source TEXT NOT NULL CHECK(source IN ('purchase','admin_grant')), status TEXT NOT NULL CHECK(status IN ('active','revoked')),
+      user_id TEXT PRIMARY KEY, source TEXT NOT NULL CHECK(source IN ('purchase','admin_grant','corporate_purchase')), status TEXT NOT NULL CHECK(status IN ('active','revoked')),
       starts_at TEXT NOT NULL, expires_at TEXT NOT NULL, payment_attempt_id TEXT, granted_by TEXT, reason TEXT, updated_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS sponsored_placements (

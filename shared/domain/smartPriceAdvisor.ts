@@ -19,6 +19,10 @@ import {
   calculateTransportCostPerT,
   type VirginMaterialBenchmark,
 } from "./landedCost.ts";
+import {
+  calculateMandiScrapAdvice,
+  type MandiPriceAdviceResult,
+} from "./mandiScrapIndices.ts";
 
 export interface SmartPriceAdvisorInput {
   materialType: string;
@@ -93,6 +97,7 @@ export interface SmartPriceAdvisorResult {
       location: string;
     }>;
   };
+  mandiScrapAdvice?: MandiPriceAdviceResult;
   reasoning: string[];
   sourceCitations: PriceAdvisorSourceCitation[];
 }
@@ -303,10 +308,39 @@ export function calculateSmartPriceAdvice(
     reasoning.push(`Small lot premium: 5% adjustment applied for sub-5 tonne retail volume.`);
   }
 
+  // Live Steel Mandi Scrap Indices Integration (Mandi Gobindgarh Daily Rate)
+  const mandiAdvice = calculateMandiScrapAdvice({
+    materialType: rawType,
+    quantityT,
+    grade,
+    condition,
+  });
+
+  if (normType === "steel" || normType.includes("rebar") || normType.includes("tmt") || normType.includes("sariya")) {
+    sourceCitations.unshift({
+      title: mandiAdvice.mandiIndex.source,
+      date: mandiAdvice.mandiIndex.updatedDate,
+      citation: mandiAdvice.synthesisQuote,
+      referenceType: "official_benchmark",
+    });
+    reasoning.unshift(mandiAdvice.synthesisQuote);
+
+    // If Grade A structural/straight rebar, align price bands to Mandi Gobindgarh direct reuse window
+    if (grade === "A" && condition === "good") {
+      baselinePrice = mandiAdvice.fairAskingPriceRange.optimalPricePerT;
+    }
+  }
+
   // Round to nearest ₹50 for clean commercial quotation
-  const optimalPricePerT = Math.max(50, Math.round(baselinePrice / 50) * 50);
-  const minPricePerT = Math.max(50, Math.round((optimalPricePerT * 0.88) / 50) * 50);
-  const maxPricePerT = Math.round((optimalPricePerT * 1.15) / 50) * 50;
+  let optimalPricePerT = Math.max(50, Math.round(baselinePrice / 50) * 50);
+  let minPricePerT = Math.max(50, Math.round((optimalPricePerT * 0.88) / 50) * 50);
+  let maxPricePerT = Math.round((optimalPricePerT * 1.15) / 50) * 50;
+
+  if ((normType === "steel" || normType.includes("rebar") || normType.includes("tmt")) && grade === "A" && condition === "good") {
+    minPricePerT = mandiAdvice.fairAskingPriceRange.minPricePerT;
+    optimalPricePerT = mandiAdvice.fairAskingPriceRange.optimalPricePerT;
+    maxPricePerT = mandiAdvice.fairAskingPriceRange.maxPricePerT;
+  }
 
   return {
     isAvailable: true,
@@ -317,6 +351,7 @@ export function calculateSmartPriceAdvice(
       optimalPricePerT,
       maxPricePerT,
     },
+    mandiScrapAdvice: mandiAdvice,
     virginBenchmark: benchmark
       ? {
           name: benchmark.name,

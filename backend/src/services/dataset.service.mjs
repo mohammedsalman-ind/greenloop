@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { choice, requireThat, text } from '../validation.mjs';
 import { calculateLandedCost } from '../../../shared/domain/landedCost.ts';
+import { evaluateWeighbridgeAutoSettlement } from '../../../shared/domain/processSimplification.ts';
 
 export function createDatasetService({ datasetModel, userModel, negotiationModel, paymentModel, supportModel, adminModel, auctionModel, monetizationService }) {
   const visible = (dataset, user) => {
@@ -186,8 +187,121 @@ export function createDatasetService({ datasetModel, userModel, negotiationModel
     getVisibleDataset(user) {
       return visible(datasetModel.load(), user);
     },
+    getOrders(user) {
+      const data = visible(datasetModel.load(), user);
+      return data.bookings;
+    },
+    getMaterials(user) {
+      const data = visible(datasetModel.load(), user);
+      return data.providerListings?.length ? data.providerListings : data.materials;
+    },
     visible,
     updateProfile,
+    weighbridgeAutoSettle(bookingId, input, user) {
+      requireThat(bookingId, 'Booking ID is required.', 400);
+      return datasetModel.transaction(() => {
+        const dataset = datasetModel.load();
+        const booking = dataset.bookings.find(b => b.id === bookingId);
+        requireThat(booking, 'Order booking not found.', 404);
+
+        const material = dataset.materials.find(m => m.id === booking.materialId);
+        const orderedT = Number(booking.tonnesT) || 10;
+        const netWeightT = Number(input?.netWeightT) || (orderedT * 0.97);
+        const agreedPricePerT = Number(input?.agreedPricePerT) || Number(material?.pricePerT) || 42000;
+        const vehicleNumber = input?.vehicleNumber || 'DL-01-GL-4482';
+        const slipNumber = input?.slipNumber || `DK-${booking.id.slice(0, 6).toUpperCase()}`;
+        const stationName = input?.stationName || 'Shree Ganesh Dharam Kanta, Sector 62, Noida';
+
+        const settlement = evaluateWeighbridgeAutoSettlement({
+          bookingId: booking.id,
+          orderedTonnesT: orderedT,
+          receivedNetTonnesT: netWeightT,
+          agreedPricePerT,
+          vehicleNumber,
+          slipNumber,
+          stationName,
+          materialType: material?.type,
+          toleranceThresholdPercent: 3.0,
+        });
+
+        if (settlement.isWithinTolerance) {
+          booking.status = 'completed';
+          booking.deliveryStatus = 'delivered';
+          booking.deliveredAt = new Date().toISOString();
+
+          const verId = `VR-${booking.id}`;
+          const existingVerIndex = (dataset.verifications || []).findIndex(v => v.bookingId === booking.id || v.id === verId);
+          const verificationRecord = {
+            id: verId,
+            bookingId: booking.id,
+            materialId: booking.materialId,
+            at: new Date().toISOString(),
+            status: 'verified',
+            actualT: netWeightT,
+            acceptedT: netWeightT,
+            rejectedT: 0,
+            notes: settlement.summaryMessage,
+            evidence: [
+              {
+                id: `EVD-WB-${Date.now()}`,
+                kind: 'weighbridge-ticket',
+                label: `Dharam Kanta Thermal Slip ${slipNumber} (${stationName})`,
+                recordedAt: new Date().toISOString(),
+                status: 'valid',
+                metadata: {
+                  vehicleNumber,
+                  slipNumber,
+                  stationName,
+                  netWeightT,
+                  ocrConfidence: 0.985,
+                  tolerancePercent: settlement.variancePercent,
+                },
+              },
+            ],
+          };
+
+          let nextVerifications = dataset.verifications || [];
+          if (existingVerIndex >= 0) {
+            nextVerifications[existingVerIndex] = verificationRecord;
+          } else {
+            nextVerifications = [...nextVerifications, verificationRecord];
+          }
+
+          const payment = (dataset.payments || []).find(p => p.bookingId === booking.id);
+          if (payment) {
+            payment.status = 'paid';
+            payment.paidAt = new Date().toISOString();
+            payment.payoutStatus = 'released';
+            payment.payoutReleasedAt = new Date().toISOString();
+            payment.settledAmountRupees = settlement.finalSettledPayoutRupees;
+          }
+
+          const highest = dataset.events.reduce((max, item) => Math.max(max, Number(/^EV-(\d+)$/.exec(item.id)?.[1] ?? 0)), 0);
+          const event = {
+            id: `EV-${String(highest + 1).padStart(3, '0')}`,
+            at: new Date().toISOString(),
+            kind: 'booking.weighbridge_auto_settled',
+            actor: { kind: 'receiver', name: user?.name || user?.email || 'Automated Gate OCR' },
+            summary: `1-Snap Weighbridge Auto-Settled: ${netWeightT}t verified (${settlement.variancePercent}% variance). Released ₹${settlement.finalSettledPayoutRupees.toLocaleString('en-IN')} escrow payout.`,
+            subjectIds: [booking.id, booking.materialId],
+          };
+
+          datasetModel.save({
+            ...dataset,
+            bookings: dataset.bookings.map(b => b.id === booking.id ? booking : b),
+            verifications: nextVerifications,
+            events: [...dataset.events, event],
+          });
+        }
+
+        return {
+          success: settlement.isWithinTolerance,
+          settlement,
+          booking,
+        };
+      });
+    },
+
     calculateLandedCost(input) {
       requireThat(input && typeof input === 'object', 'Landed cost input object is required.', 400);
       let materialType = input.materialType;

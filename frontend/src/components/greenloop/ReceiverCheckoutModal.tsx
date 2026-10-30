@@ -8,7 +8,11 @@ import { generateOrderInvoice, type OrderInvoiceData } from "@/lib/orderInvoice"
 import { useAuth } from "@/context/AuthContext.helpers";
 import { useNavigate } from "react-router";
 import { MaterialCoverImage } from "@/components/greenloop/MaterialCoverImage";
-import { materialTypeLabel } from "@/utils";
+import { materialTypeLabel, calculateLogisticsQuote, resolveDeliveryMode, type DeliveryMode } from "@/utils";
+import {
+  evaluateDelhiCurfew,
+  getPermissibleIntakeSlots,
+} from "@/utils/delhiMcdCurfew";
 
 interface ReceiverCheckoutModalProps {
   isOpen: boolean;
@@ -74,7 +78,6 @@ export default function ReceiverCheckoutModal({
   );
   const [currentAttempt, setCurrentAttempt] = useState<BookingPayment | null>(existingPayment ?? null);
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string>("");
-  const [approvalUrl, setApprovalUrl] = useState<string>("");
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [txReference, setTxReference] = useState(existingPayment?.providerReference || "");
@@ -82,15 +85,30 @@ export default function ReceiverCheckoutModal({
 
   const pollingRef = useRef<NodeJS.Timeout | null>(null);
 
+  const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>(() => resolveDeliveryMode(initialBooking));
+  const [transitDistanceKm, setTransitDistanceKm] = useState<number>(25);
+  const [vehicleClass, setVehicleClass] = useState<"10-wheeler" | "tata_ace">("10-wheeler");
+  const [selectedSlotId, setSelectedSlotId] = useState<string>("slot_night_1");
+
   const numTonnes = activeBooking ? activeBooking.tonnesT : Number(orderQuantityT) || 10;
+  const project = dataset.projects.find((p) => p.id === material?.projectId);
+  const effectiveDestination = destination || project?.location || listing?.projectLocation || "Okhla C&D Recycling Facility, Delhi";
+
+  const logisticsQuote = calculateLogisticsQuote(deliveryMode, transitDistanceKm, effectiveDestination, vehicleClass, numTonnes);
+  const curfewEval = evaluateDelhiCurfew({
+    destination: effectiveDestination,
+    vehicleType: vehicleClass,
+    payloadTonnes: numTonnes,
+  });
+  const permissibleSlots = getPermissibleIntakeSlots(effectiveDestination, vehicleClass, numTonnes);
+
   const unitPrice = effectivePricePerT > 0 ? effectivePricePerT : 4900;
   const materialPrice = Math.round(numTonnes * unitPrice);
-  const deliveryCharges = 20000;
+  const deliveryCharges = logisticsQuote.deliveryFee;
   const totalPayable = materialPrice + deliveryCharges;
   const totalMinor = totalPayable * 100;
 
   // Project details
-  const project = dataset.projects.find((p) => p.id === material?.projectId);
   const projectLocation = project ? `${project.name}, ${project.location}` : listing?.projectLocation || "Project 1, Delhi";
   const materialTitle = material?.name || (material?.type ? materialTypeLabel(material.type) : "Recovered Material");
   const gradeBadge = `Grade ${material?.grade || listing?.grade || "A"}`;
@@ -128,7 +146,10 @@ export default function ReceiverCheckoutModal({
           quantityT: Number(orderQuantityT) || 10,
           deliveryDate,
           destination,
-          notes: "GreenLoop Escrow Secured Order",
+          notes: `GreenLoop Escrow Secured Order (${logisticsQuote.label})`,
+          deliveryMode,
+          deliveryFee: logisticsQuote.deliveryFee,
+          distanceKm: logisticsQuote.distanceKm,
         });
         if (!created) {
           throw new Error("Failed to reserve material stock. Please try again.");
@@ -150,7 +171,6 @@ export default function ReceiverCheckoutModal({
 
       setCurrentAttempt(attempt);
       const phoneUrl = `${window.location.origin}/pay/${encodeURIComponent(attempt.providerReference)}`;
-      setApprovalUrl(phoneUrl);
 
       // Generate high-resolution QR code
       const qrData = await QRCode.toDataURL(phoneUrl, {
@@ -490,9 +510,19 @@ export default function ReceiverCheckoutModal({
                       )}
                     </div>
                     <p className="mt-2.5 font-bold text-sm text-gray-900 dark:text-white">
-                      Scan with any UPI app to pay
+                      Scan with any UPI app to simulate escrow lock
                     </p>
-                    <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
+                    <button
+                      type="button"
+                      id="approve-payment-demo-btn"
+                      onClick={handleApprovePayment}
+                      disabled={approving}
+                      className="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 px-3 py-1.5 text-xs font-semibold text-amber-900 dark:text-amber-300 transition shadow-2xs group"
+                    >
+                      <span className="size-1.5 rounded-full bg-amber-500 animate-pulse" />
+                      <span>(Test Mode: Click here to auto-simulate success)</span>
+                    </button>
+                    <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-2">
                       Works with Google Pay, PhonePe, Paytm, BHIM or mobile banking
                     </p>
                   </div>
@@ -526,38 +556,19 @@ export default function ReceiverCheckoutModal({
                     </span>
                   </div>
 
-                  {/* Instant Approve Button */}
+                  {/* Primary Escrow Authorization Button */}
                   <button
                     type="button"
-                    id="approve-payment-demo-btn"
+                    id="authorize-escrow-btn"
                     onClick={handleApprovePayment}
                     disabled={approving}
-                    className="mt-3.5 w-full rounded-xl bg-[#164b2d] hover:bg-[#123e25] text-white py-2.5 px-4 font-bold text-xs sm:text-sm shadow-sm transition flex items-center justify-center gap-2 disabled:opacity-60 dark:bg-[#1e5836] dark:hover:bg-[#266e44]"
+                    className="mt-3.5 w-full rounded-xl bg-[#164b2d] hover:bg-[#123e25] text-white py-2.5 px-4 font-bold text-xs sm:text-sm shadow-sm transition flex items-center justify-center gap-2 disabled:opacity-60 dark:bg-[#1e5836] dark:hover:bg-[#266e44] cursor-pointer"
                   >
                     <svg className="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                       <polyline points="20 6 9 17 4 12" />
                     </svg>
-                    <span>{approving ? "Securing Escrow…" : "Approve Payment & Lock Escrow (Instant)"}</span>
+                    <span>{approving ? "Securing Escrow…" : "Authorize & Lock Escrow Funds"}</span>
                   </button>
-                </div>
-
-                {/* Direct Desktop Test Link */}
-                <div className="mt-4 flex items-center justify-between text-xs px-1">
-                  <span className="text-gray-500 dark:text-gray-400">Testing on desktop?</span>
-                  <a
-                    href={approvalUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    id="desktop-phone-approval-link"
-                    className="font-bold text-[#164b2d] hover:underline flex items-center gap-1 dark:text-emerald-400"
-                  >
-                    <span>📱 Open Phone Approval Screen</span>
-                    <svg className="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                      <polyline points="15 3 21 3 21 9" />
-                      <line x1="10" y1="14" x2="21" y2="3" />
-                    </svg>
-                  </a>
                 </div>
               </div>
 
@@ -640,10 +651,181 @@ export default function ReceiverCheckoutModal({
                         </span>
                       </div>
 
-                      <div className="flex items-start justify-between text-xs">
+                      {/* Logistics Options Selector: Ex-Site (₹0) vs Delivered (Base ₹2,000 + ₹60/km) */}
+                      <div className="rounded-xl border border-steel-200 bg-steel-50/80 p-3 dark:border-steel-700/60 dark:bg-[#122218]">
+                        <div className="flex items-center justify-between">
+                          <p className="text-xs font-bold text-gray-900 dark:text-white">Logistics &amp; Delivery Option</p>
+                          <span className="rounded-full bg-emerald-100/80 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">70% Indian B2B is Ex-Site</span>
+                        </div>
+                        <div className="mt-2.5 grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setDeliveryMode("ex_site")}
+                            className={`rounded-lg p-2.5 text-left border transition text-xs ${
+                              deliveryMode === "ex_site"
+                                ? "border-emerald-600 bg-white shadow-xs dark:border-[#00e599] dark:bg-[#183122] text-ink-900 dark:text-white font-bold"
+                                : "border-steel-200 hover:border-steel-300 dark:border-steel-800 text-steel-600 dark:text-steel-400"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span>1. Ex-Site (Pickup)</span>
+                              <span className="text-emerald-700 dark:text-[#00e599]">₹0 Fee</span>
+                            </div>
+                            <p className="mt-1 text-[10px] text-steel-500 leading-tight font-normal">
+                              Buyer brings own truck / Tata Ace to gate
+                            </p>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeliveryMode("delivered")}
+                            className={`rounded-lg p-2.5 text-left border transition text-xs ${
+                              deliveryMode === "delivered"
+                                ? "border-emerald-600 bg-white shadow-xs dark:border-[#00e599] dark:bg-[#183122] text-ink-900 dark:text-white font-bold"
+                                : "border-steel-200 hover:border-steel-300 dark:border-steel-800 text-steel-600 dark:text-steel-400"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span>2. Delivered</span>
+                              <span className="text-emerald-700 dark:text-[#00e599]">
+                                ₹{calculateLogisticsQuote("delivered", transitDistanceKm).deliveryFee.toLocaleString("en-IN")}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-[10px] text-steel-500 leading-tight font-normal">
+                              Seller arranges transit (Base ₹2k + ₹60/km)
+                            </p>
+                          </button>
+                        </div>
+                        {deliveryMode === "delivered" && (
+                          <div className="mt-2.5 space-y-2 border-t border-steel-200 pt-2 text-xs dark:border-steel-700">
+                            <div className="flex items-center justify-between">
+                              <span className="text-steel-600 dark:text-steel-400">Transit Distance:</span>
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="number"
+                                  min="1"
+                                  max="500"
+                                  value={transitDistanceKm}
+                                  onChange={(e) => setTransitDistanceKm(Math.max(1, Number(e.target.value) || 1))}
+                                  className="w-16 rounded-md border border-steel-300 px-2 py-0.5 text-right font-bold text-xs dark:border-steel-700 dark:bg-[#101b14] dark:text-white"
+                                />
+                                <span className="text-steel-500 text-xs">km</span>
+                              </div>
+                            </div>
+
+                            {/* Vehicle Class Selector */}
+                            <div className="flex items-center justify-between pt-1">
+                              <span className="text-steel-600 dark:text-steel-400 font-medium">Haulage Vehicle:</span>
+                              <div className="flex gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setVehicleClass("10-wheeler")}
+                                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold border transition ${
+                                    vehicleClass === "10-wheeler"
+                                      ? "bg-emerald-700 text-white border-emerald-700 shadow-2xs"
+                                      : "bg-white text-gray-700 border-gray-200 dark:bg-steel-800 dark:text-gray-300 dark:border-steel-700"
+                                  }`}
+                                >
+                                  🚛 10-Wheeler Dumper
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setVehicleClass("tata_ace")}
+                                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold border transition ${
+                                    vehicleClass === "tata_ace"
+                                      ? "bg-emerald-700 text-white border-emerald-700 shadow-2xs"
+                                      : "bg-white text-gray-700 border-gray-200 dark:bg-steel-800 dark:text-gray-300 dark:border-steel-700"
+                                  }`}
+                                >
+                                  🛺 Tata Ace (Daytime)
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Delhi MCD Curfew & No-Entry Engine Status Box */}
+                        {curfewEval.isDelhiMcdDestination && (
+                          <div
+                            className={`mt-2.5 rounded-lg p-2.5 border text-xs transition-all ${
+                              vehicleClass === "10-wheeler"
+                                ? "bg-amber-50/90 border-amber-300 text-amber-950 dark:bg-amber-950/30 dark:border-amber-800 dark:text-amber-200"
+                                : "bg-emerald-50/90 border-emerald-300 text-emerald-950 dark:bg-emerald-950/30 dark:border-emerald-800 dark:text-emerald-200"
+                            }`}
+                          >
+                            <div className="flex items-start gap-2">
+                              <span className="text-lg shrink-0">
+                                {vehicleClass === "10-wheeler" ? "⛔" : "🟢"}
+                              </span>
+                              <div className="space-y-1 w-full">
+                                <div className="flex flex-wrap items-center gap-1.5 font-bold">
+                                  <span>
+                                    {vehicleClass === "10-wheeler"
+                                      ? "Delhi MCD Daytime Curfew (7:00 AM – 11:00 PM)"
+                                      : "Tata Ace: Exempt from Delhi Daytime Curfew"}
+                                  </span>
+                                  <span className="rounded bg-black/10 dark:bg-white/10 px-1.5 py-0.2 text-[9px] font-bold">
+                                    DELHI TRAFFIC POLICE
+                                  </span>
+                                </div>
+                                <p className="text-[10.5px] leading-relaxed opacity-90">
+                                  {vehicleClass === "10-wheeler"
+                                    ? "Heavy 10-wheeler trucks cannot enter Delhi during the day (CAQM pollution ban). Daytime slots are disabled below. Auto-scheduled for Delhi MCD Night Window: 11:00 PM – 06:30 AM."
+                                    : "Small commercial vehicle under 1.5t is allowed for legal daytime city transit without Traffic Police restrictions."}
+                                </p>
+                                {curfewEval.ecc.isApplicable && (
+                                  <div className="flex items-center justify-between pt-1 border-t border-amber-200/60 dark:border-amber-800/40 text-[10px]">
+                                    <span className="font-semibold">MCD Border Green Cess (ECC):</span>
+                                    <span className="font-bold text-emerald-800 dark:text-emerald-300">
+                                      + ₹{curfewEval.ecc.eccTaxRupees.toLocaleString("en-IN")} Pre-cleared
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Slot Selection with Disabled Daytime Slots */}
+                            <div className="mt-2.5 pt-2 border-t border-amber-200/60 dark:border-amber-800/40">
+                              <span className="text-[10px] font-bold block mb-1.5">
+                                Permissible Delivery Window Slots:
+                              </span>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                {permissibleSlots.map((slot) => {
+                                  const isSelected = selectedSlotId === slot.id;
+                                  return (
+                                    <button
+                                      key={slot.id}
+                                      type="button"
+                                      disabled={slot.disabled}
+                                      onClick={() => setSelectedSlotId(slot.id)}
+                                      className={`text-left rounded-md p-1.5 text-[10px] border transition ${
+                                        slot.disabled
+                                          ? "opacity-40 bg-gray-100 border-gray-200 cursor-not-allowed line-through text-gray-500 dark:bg-steel-900 dark:border-steel-800"
+                                          : isSelected
+                                          ? "border-emerald-600 bg-emerald-100/80 font-bold text-emerald-950 dark:border-emerald-500 dark:bg-emerald-900/60 dark:text-emerald-100 shadow-2xs"
+                                          : "border-gray-200 bg-white hover:border-gray-300 dark:border-steel-700 dark:bg-[#132219]"
+                                      }`}
+                                    >
+                                      <div className="flex items-center justify-between">
+                                        <span>{slot.timeLabel}</span>
+                                        {slot.disabled && (
+                                          <span className="text-[8px] font-bold text-red-600">BARRED</span>
+                                        )}
+                                        {slot.isNightWindow && !slot.disabled && (
+                                          <span className="text-[8px] font-bold text-emerald-700 dark:text-emerald-400">🌙 NIGHT</span>
+                                        )}
+                                      </div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex items-start justify-between text-xs pt-1">
                         <div>
-                          <p className="text-gray-600 dark:text-gray-400 font-medium">Delivery Charges</p>
-                          <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-0.5">Within 25 km</p>
+                          <p className="text-gray-600 dark:text-gray-400 font-medium">{logisticsQuote.label}</p>
+                          <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-0.5">{logisticsQuote.formula}</p>
                         </div>
                         <span className="font-archivo font-bold text-gray-900 dark:text-white text-sm">
                           ₹{deliveryCharges.toLocaleString("en-IN")}

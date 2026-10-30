@@ -1,5 +1,4 @@
 import { LocationMap } from "@/components/greenloop/LocationMap";
-import FacilityResearch from "@/components/greenloop/FacilityResearch";
 import MatchDetailsPanel from "@/components/greenloop/MatchDetailsPanel";
 import SearchFilterBar from "@/components/greenloop/SearchFilterBar";
 import { useAuth } from "@/context/AuthContext.helpers";
@@ -680,15 +679,7 @@ export default function ReceiverDiscovery({ dataset }: { dataset: GreenLoopDatas
                   </details>
                 )}
 
-                {/* Facility Intelligence & Research */}
-                <details className="mt-2.5">
-                  <summary className="cursor-pointer text-xs font-semibold text-steel-500 hover:text-steel-700 dark:text-steel-400">
-                    Facility Intelligence & Research
-                  </summary>
-                  <div className="mt-2">
-                    <FacilityResearch facility={receiver} />
-                  </div>
-                </details>
+
               </li>
             );
           })}

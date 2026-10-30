@@ -1,6 +1,7 @@
 import PageMeta from "@/components/common/PageMeta";
 import { EmptyState, ProjectStatusChip } from "@/components/greenloop/AppExploration";
 import { currentStepIndex, materialMedia, projectNextAction, projectSteps, STEP_LABELS } from "@/components/greenloop/AppExploration.helpers";
+import CorporateComplianceHubModal from "@/components/greenloop/CorporateComplianceHubModal";
 import { ambientMedia, projectMediaFor } from "@/config/appMedia";
 import type { Project, ProjectStatus } from "@shared/domain/types";
 import { useGreenLoopStore } from "@/store/GreenLoopStore.helpers";
@@ -39,6 +40,7 @@ export default function Projects() {
   const { dataset } = useGreenLoopStore();
   const [filter, setFilter] = useState<ProjectFilter>("all");
   const [query, setQuery] = useState("");
+  const [showCorporateHub, setShowCorporateHub] = useState(false);
 
   const rows = useMemo(() => dataset.projects.filter((p) => p.isOwner !== false).map((project: Project) => {
     const materials = dataset.materials.filter((material) => material.projectId === project.id);
@@ -140,7 +142,18 @@ export default function Projects() {
       <section aria-label="Project list">
         <div className="mb-4 flex flex-col gap-4 border-b border-[#e5e1d8] pb-4 dark:border-steel-800 lg:flex-row lg:items-end lg:justify-between">
           <div>
-            <h2 className="font-archivo text-2xl font-bold tracking-tight text-[#1d2c23] dark:text-white">Your Projects</h2>
+            <div className="flex flex-wrap items-center gap-3">
+              <h2 className="font-archivo text-2xl font-bold tracking-tight text-[#1d2c23] dark:text-white">Your Projects</h2>
+              <button
+                type="button"
+                onClick={() => setShowCorporateHub(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-600/30 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100 hover:border-emerald-600 dark:border-emerald-500/30 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
+              >
+                <span>🏢</span>
+                <span>MCD / ESG Compliance Hub</span>
+                <span className="rounded bg-emerald-200/70 px-1 py-0.5 text-[10px] font-bold text-emerald-900 dark:bg-emerald-800 dark:text-emerald-100">₹9,999/mo</span>
+              </button>
+            </div>
             <p className="mt-1 text-sm text-[#778078] dark:text-gray-400">{visibleRows.length} of {rows.length} projects</p>
           </div>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -252,6 +265,7 @@ export default function Projects() {
           </div>
         )}
       </section>
+      <CorporateComplianceHubModal isOpen={showCorporateHub} onClose={() => setShowCorporateHub(false)} />
     </div>
   );
 }

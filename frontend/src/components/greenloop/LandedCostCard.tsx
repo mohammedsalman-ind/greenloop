@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { LandedCostCalculation } from "@shared/domain/landedCost";
 import { formatINR, formatINRPerT } from "@/utils";
+import { EconomicViabilityBadge } from "./EconomicViabilityBadge";
+import { EconomicUnviableCardWarning } from "./EconomicRadiusBanner";
 
 interface LandedCostCardProps {
   calculation: LandedCostCalculation;
@@ -34,6 +36,8 @@ export default function LandedCostCard({
     savingsPercentage,
     statusMessage,
     disclaimer,
+    delhiEcc,
+    delhiCurfew,
   } = calculation;
 
   const virginRate = virginLandedCostPerT ?? 0;
@@ -83,10 +87,42 @@ export default function LandedCostCard({
               Cost Premium
             </span>
           )}
+
+          {/* Economic Viability Badge */}
+          <EconomicViabilityBadge
+            materialType={calculation.materialType}
+            distanceKm={calculation.distanceKm}
+            pricePerT={calculation.reusableBaseRatePerT ?? undefined}
+            compact
+          />
         </div>
       </div>
 
+      {/* Delhi MCD Curfew & Green Tax Badge */}
+      {delhiCurfew?.isDelhiMcdDestination && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e1e8e2] bg-[#f9faf8] px-4 py-2 text-xs dark:border-steel-800 dark:bg-[#121f16]">
+          <div className="flex items-center gap-1.5 font-semibold text-gray-800 dark:text-gray-200">
+            <span>{delhiCurfew.badgeEmoji}</span>
+            <span>{delhiCurfew.statusLabel}</span>
+          </div>
+          {delhiEcc?.isApplicable && (
+            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+              🛡️ Delhi ECC Cess Pre-cleared: ₹{delhiEcc.eccTaxRupees.toLocaleString("en-IN")}
+            </span>
+          )}
+        </div>
+      )}
+
       <div className="p-4 space-y-4">
+        {/* Negative Logistics ROI Warning if unviable */}
+        {typeof calculation.distanceKm === "number" && (
+          <EconomicUnviableCardWarning
+            materialType={calculation.materialType}
+            distanceKm={calculation.distanceKm}
+            pricePerT={calculation.reusableBaseRatePerT ?? undefined}
+          />
+        )}
+
         {/* Comparison Tri-Card Grid */}
         <div className="grid gap-3 sm:grid-cols-3">
           {/* 1. Conventional Virgin Benchmark */}

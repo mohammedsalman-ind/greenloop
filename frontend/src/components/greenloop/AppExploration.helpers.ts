@@ -193,6 +193,8 @@ export function bookingStatusToUnified(status: BookingStatus): UnifiedStatus {
       return "hold";
     case "pending":
       return "reserved";
+    case "completed":
+      return "verified";
     case "cancelled":
       return "cancelled";
   }

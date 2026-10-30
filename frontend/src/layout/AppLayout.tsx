@@ -6,6 +6,7 @@ import AppHeader from "./AppHeader";
 import AppSidebar from "./AppSidebar";
 import Backdrop from "./Backdrop";
 import FloatingAssistant from "./FloatingAssistant";
+import { OfflineStatusBanner } from "@/components/greenloop/OfflineStatusBanner";
 
 const LayoutContent: React.FC = () => {
   const { isExpanded, isHovered, isMobileOpen } = useSidebar();
@@ -46,6 +47,7 @@ const LayoutContent: React.FC = () => {
         )}
       >
         <AppHeader overlay={hasOverlayHeader} lightOverlay={isMyOrders} />
+        <OfflineStatusBanner />
         <main
           className={cn(
             "greenloop-workspace mx-auto w-full",

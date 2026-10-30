@@ -27,7 +27,7 @@ export default function NegotiationInbox() {
     <p className="mt-2 text-sm text-steel-600 dark:text-steel-300">{t("negotiationInbox.subtitle")}</p>
     {conversations.length === 0 ? <div className="mt-6 rounded-xl border border-steel-200 bg-white p-6 dark:border-steel-700 dark:bg-gray-dark">
       <p className="text-sm text-steel-600 dark:text-steel-300">{t("negotiationInbox.empty")}</p>
-      <Link className="mt-3 inline-block text-sm font-semibold text-loop-700 underline dark:text-loop-300" to={role === "receiver" ? "/app/receiver/providers" : "/app/market-demand"}>{t("negotiationInbox.viewOffers")}</Link>
+      <Link className="mt-3 inline-block text-sm font-semibold text-loop-700 underline dark:text-loop-300" to={role === "receiver" ? "/app/receiver/demand?tab=received" : "/app/market-demand"}>{t("negotiationInbox.viewOffers")}</Link>
     </div> : <ul className="mt-6 space-y-3">
       {conversations.map(({ conversation, offer, demand, material, last, unread, at }) => <li key={offer.id}>
         <Link to={`/app/negotiations/${encodeURIComponent(offer.id)}`} className="block rounded-xl border border-steel-200 bg-white p-4 transition hover:border-loop-500 hover:bg-loop-50 focus-visible:outline-loop-600 sm:p-5 dark:border-steel-700 dark:bg-gray-dark dark:hover:border-loop-500 dark:hover:bg-loop-900/20">

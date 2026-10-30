@@ -7,8 +7,13 @@ import { MaterialCoverImage } from "@/components/greenloop/MaterialCoverImage";
 import { materialMedia } from "@/components/greenloop/AppExploration.helpers";
 import { useGreenLoopStore } from "@/store/GreenLoopStore.helpers";
 import { useAuth } from "@/context/AuthContext.helpers";
+import { api } from "@/lib/api";
 import { cn, formatDate, formatINR, formatINRPerT, materialTypeLabel } from "@/utils";
 import LandedCostCard from "@/components/greenloop/LandedCostCard";
+import { AssetReuseTierBadge } from "@/components/greenloop/AssetReuseTierBadge";
+import { DirectReuseComparisonBanner } from "@/components/greenloop/DirectReuseComparisonBanner";
+import NablCertificationCard from "@/components/greenloop/NablCertificationCard";
+import NablLabCertificationModal from "@/components/greenloop/NablLabCertificationModal";
 import AllocateSurplusModal from "@/components/greenloop/AllocateSurplusModal";
 import { Modal } from "@/components/ui/modal";
 
@@ -81,6 +86,7 @@ export default function MaterialPassportView({
   const [deleteError, setDeleteError] = useState("");
 
   const [showEditModal, setShowEditModal] = useState(false);
+  const [nablModalOpen, setNablModalOpen] = useState(false);
   const [editPrice, setEditPrice] = useState("");
   const [editCondition, setEditCondition] = useState<"good" | "fair" | "poor">("good");
   const [editGrade, setEditGrade] = useState<"A" | "B" | "C">("A");
@@ -485,6 +491,15 @@ export default function MaterialPassportView({
                 Grade {material.grade}
               </span>
 
+              <AssetReuseTierBadge material={material} compact />
+
+              {material.nablCertification?.status === "certified" && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
+                  <span className="size-1.5 rounded-full bg-emerald-500" />
+                  🛡️ NABL Certified · {material.nablCertification.testStandard.split('&')[0].trim()}
+                </span>
+              )}
+
               {material.reusable && (
                 <span className="rounded-full bg-[#e8f5ed] px-2.5 py-0.5 text-xs font-semibold text-[#164b2d] dark:bg-[#164b2d]/50 dark:text-[#6ee584]">
                   ♻ Reusable Asset
@@ -614,6 +629,28 @@ export default function MaterialPassportView({
             )}
           </div>
         )}
+
+        {/* Direct Reuse vs Downcycling Superpower Banner */}
+        <DirectReuseComparisonBanner
+          materialType={material.type}
+          materialName={material.name}
+          quantityT={material.quantityT}
+          pricePerT={material.pricePerT}
+        />
+
+        {/* NABL Lab Test & IS Code Certification Card */}
+        <NablCertificationCard
+          material={material}
+          onRequestLabPickup={() => setNablModalOpen(true)}
+          onSimulateImmediateCertification={async () => {
+            try {
+              await api('/lab-test/complete-demo', 'POST', { materialId: material.id });
+            } catch (e) {
+              console.error(e);
+            }
+          }}
+          canManage={mode === "provider"}
+        />
 
         {/* Primary Call to Action Button Row */}
         {mode === "receiver" ? (
@@ -822,6 +859,7 @@ export default function MaterialPassportView({
 
           {openSections.specifications && (
             <div className="border-t border-steel-100 px-4 py-3 dark:border-steel-800/80 text-xs space-y-2.5">
+              <AssetReuseTierBadge material={material} showSlogan showValueBenchmark className="mb-3" />
               <dl className="grid grid-cols-2 gap-y-2 sm:grid-cols-[140px_1fr]">
                 <dt className="text-steel-500 dark:text-steel-400">Dimensions</dt>
                 <dd className="font-medium text-ink-900 dark:text-white">{material.dimensions || "Bulk / loose salvage aggregate"}</dd>
@@ -1468,6 +1506,12 @@ export default function MaterialPassportView({
           )}
         </Modal>
       )}
+      <NablLabCertificationModal
+        material={material}
+        isOpen={nablModalOpen}
+        onClose={() => setNablModalOpen(false)}
+        onSuccess={() => setNablModalOpen(false)}
+      />
     </div>
   );
 }

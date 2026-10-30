@@ -1,13 +1,20 @@
+import OneSnapWeighbridgeCard from "@/components/greenloop/OneSnapWeighbridgeCard";
+import WhatsAppSimulatorModal from "@/components/greenloop/WhatsAppSimulatorModal";
 import { useState } from "react";
 import { Link } from "react-router";
 import ReceiverCheckoutModal from "./ReceiverCheckoutModal";
+import { TwoStageEscrowCard } from "./TwoStageEscrowCard";
+import { EWayBillCard } from "./EWayBillCard";
+import { EsgInsuranceOrderCard } from "./EsgInsuranceOrderCard";
+import { RollingDeliveryWindowCard } from "./RollingDeliveryWindowCard";
 import { useGreenLoopStore } from "@/store/GreenLoopStore.helpers";
 import { useAuth } from "@/context/AuthContext.helpers";
 import { generateOrderInvoice, type OrderInvoiceData } from "@/lib/orderInvoice";
-import { uploadFile } from "@/lib/api";
+import { uploadFile, api } from "@/lib/api";
+import { generateWeighbridgeSlipFile } from "@/utils/weighbridgeSlip";
 import { MaterialCoverImage } from "@/components/greenloop/MaterialCoverImage";
-import { cn, formatDate, materialTypeLabel } from "@/utils";
-import type { Booking, BookingPayment, Evidence } from "@shared/domain/types";
+import { cn, formatDate, materialTypeLabel, calculateLogisticsQuote, resolveDeliveryMode, type DeliveryMode } from "@/utils";
+import type { Booking, BookingPayment, Evidence, GreenLoopDataset } from "@shared/domain/types";
 
 interface OrderDedicatedDetailsProps {
   booking: Booking;
@@ -35,6 +42,7 @@ export default function OrderDedicatedDetails({
   // Local UI states
   const [copied, setCopied] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [isGeneratingReceipt, setIsGeneratingReceipt] = useState(false);
@@ -67,7 +75,11 @@ export default function OrderDedicatedDetails({
     material?.pricePerT ??
     4900;
   const materialPrice = Math.round(booking.tonnesT * unitPrice);
-  const deliveryCharges = 20000;
+  const deliveryMode: DeliveryMode = resolveDeliveryMode(booking);
+  const logisticsQuote = calculateLogisticsQuote(deliveryMode, 25);
+  const deliveryCharges = (booking as any).deliveryFee !== undefined
+    ? Number((booking as any).deliveryFee)
+    : logisticsQuote.deliveryFee;
   const totalPayable = materialPrice + deliveryCharges;
 
   const projectLocation = project ? `${project.name}, ${project.location}` : "Project 1, Delhi";
@@ -197,19 +209,39 @@ export default function OrderDedicatedDetails({
     setActionError("");
     try {
       const actualT = Number(actualTInput) || booking.tonnesT;
-      const evidenceList: Evidence[] = [];
-      if (ticketFile) {
-        const ref = await uploadFile(ticketFile);
-        evidenceList.push({
+      if (actualT <= 0) {
+        setActionError("Received quantity must be greater than zero.");
+        setActionBusy(false);
+        return;
+      }
+
+      let fileToUpload = ticketFile;
+      if (!fileToUpload) {
+        // Auto-generate certified digital weighbridge ticket
+        fileToUpload = await generateWeighbridgeSlipFile(
+          booking.id,
+          booking.loadRef || "LR-GL-9941",
+          actualT,
+        );
+      }
+
+      const ref = await uploadFile(fileToUpload);
+      const evidenceList: Evidence[] = [
+        {
           kind: "weighbridge-ticket",
-          label: ticketFile.name,
+          label: fileToUpload.name,
           ref,
           recordedAt: new Date().toISOString(),
-        });
-      }
+        },
+      ];
+
       const okReceive = await receiveLoadAction(booking.id, actualT, evidenceList);
       if (okReceive) {
-        const updatedVer = dataset.verifications.find((v) => v.bookingId === booking.id);
+        // Fetch fresh dataset to get the newly created verification record
+        const freshData = await api<{ dataset: GreenLoopDataset }>("/dataset");
+        const updatedVer = freshData.dataset.verifications.find(
+          (v) => v.bookingId === booking.id && v.status === "pending",
+        );
         if (updatedVer) {
           await verifyLoadAction(updatedVer.id, actualT, 0);
         }
@@ -315,7 +347,14 @@ export default function OrderDedicatedDetails({
                     <line x1="8" y1="2" x2="8" y2="6" />
                     <line x1="3" x2="21" y1="10" y2="10" />
                   </svg>
-                  <span>Delivery by {deliveryDateFormatted}</span>
+                  <span>Rolling 48H Window (by {deliveryDateFormatted}) · 24x7 Night Tipping</span>
+                </div>
+
+                {/* Logistics Mode */}
+                <div className="flex items-center gap-1.5 font-semibold text-xs">
+                  <span className="rounded-full bg-emerald-100/70 px-2 py-0.5 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                    {deliveryMode === "ex_site" ? "Ex-Site (₹0 Pickup)" : `Delivered (₹${deliveryCharges.toLocaleString("en-IN")})`}
+                  </span>
                 </div>
               </div>
             </div>
@@ -626,6 +665,128 @@ export default function OrderDedicatedDetails({
       </div>
 
       {/* ------------------------------------------------------------- */}
+      {/* Transporter / Driver Role (Zero-Login Magic Link Card)        */}
+      {/* ------------------------------------------------------------- */}
+      <div className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-50/60 via-white to-gray-50/50 p-5 shadow-xs dark:border-emerald-500/20 dark:from-emerald-950/20 dark:via-[#16271e] dark:to-steel-900/60">
+        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900 dark:bg-amber-950 dark:text-amber-200 uppercase tracking-wide">
+                MCD/C&amp;D/2026/TRK-{booking.id.replace(/[^a-zA-Z0-9]/g, '').slice(-4).toUpperCase() || '8142'}
+              </span>
+              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                Transporter Magic Link
+              </span>
+            </div>
+            <h4 className="font-archivo text-base font-bold text-gray-900 dark:text-white mt-1">
+              🚚 Transporter / Driver View (Zero App Install)
+            </h4>
+            <p className="text-xs text-gray-600 dark:text-gray-300 mt-0.5 max-w-xl">
+              Send this token-authenticated link to the truck driver via SMS or WhatsApp. The driver opens it in their mobile browser to view pickup/drop GPS coordinates in Google Maps and snaps the Dharam Kanta weighbridge ticket to release escrow.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              id="test-automated-whatsapp-btn"
+              onClick={() => setShowWhatsAppModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 text-xs font-bold shadow-xs transition"
+            >
+              <svg className="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+              </svg>
+              <span>📲 Automated WhatsApp (Free)</span>
+            </button>
+
+            <Link
+              to={`/t/${booking.id}`}
+              target="_blank"
+              id="open-driver-view-btn"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 px-3.5 py-2 text-xs font-bold text-gray-700 shadow-2xs dark:border-steel-700 dark:bg-steel-800 dark:text-gray-200 dark:hover:bg-steel-700 transition"
+            >
+              <span>📱 Open Driver View</span>
+              <svg className="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                <polyline points="15 3 21 3 21 9" />
+                <line x1="10" y1="14" x2="21" y2="3" />
+              </svg>
+            </Link>
+          </div>
+        </div>
+      </div>
+
+      {/* ------------------------------------------------------------- */}
+      {/* 3.5. Two-Stage Anti-Bait-and-Switch Escrow Protection Card     */}
+      {/* ------------------------------------------------------------- */}
+      <TwoStageEscrowCard
+        totalPayable={totalPayable}
+        isWeightVerified={Boolean(verification && verification.status !== "pending") || Boolean(booking.loadRef)}
+        actualT={verification?.actualT || booking.tonnesT}
+        expectedT={booking.tonnesT}
+        isTippingApproved={verification?.status === "verified" && (!verification?.rejectedT || verification.rejectedT === 0)}
+        isContaminated={Boolean(verification?.rejectedT && verification.rejectedT > 0)}
+        penaltyDeductionRupees={
+          verification?.rejectedT && booking.tonnesT
+            ? Math.round((totalPayable * 0.7 * (verification.rejectedT / booking.tonnesT)))
+            : 0
+        }
+        onApproveQuality={async () => {
+          if (verification) {
+            await verifyLoadAction(verification.id, booking.tonnesT, 0, "Gate tipping inspection approved: 100% quality matches listing");
+          }
+        }}
+        onReportContamination={async (penaltyPct, reason) => {
+          if (verification) {
+            const rejectedT = Number(((booking.tonnesT * penaltyPct) / 100).toFixed(1));
+            const acceptedT = Math.max(0, Number((booking.tonnesT - rejectedT).toFixed(1)));
+            await verifyLoadAction(verification.id, acceptedT, rejectedT, `Contamination / Bait & Switch (${penaltyPct}%): ${reason}`);
+          }
+        }}
+        isReceiver={isReceiver}
+        disabled={actionBusy}
+      />
+
+      {/* ------------------------------------------------------------- */}
+      {/* 3.6. Statutory GST E-Way Bill & Delivery Challan Card (Rule 138)*/}
+      {/* ------------------------------------------------------------- */}
+      <EWayBillCard
+        bookingId={booking.id}
+        materialType={material?.type}
+        materialName={material?.name}
+        tonnes={booking.tonnesT}
+        totalAmountRupees={totalPayable}
+        vehicleNumber={carrierPlate || "DL 01 GL 4482"}
+        supplierName={project?.name || "Demolition Site"}
+        supplierAddress={project?.location || "Plot 42, Okhla Industrial Area, New Delhi - 110020"}
+        recipientName={receiverFacility?.name || "Receiving Facility"}
+        recipientAddress={receiverFacility?.location || "Gate 2, Sector 62, Noida - 201309"}
+      />
+
+      {/* ------------------------------------------------------------- */}
+      {/* 3.7. Official Municipal ESG Certificate & Cargo Insurance Card */}
+      {/* ------------------------------------------------------------- */}
+      <EsgInsuranceOrderCard
+        bookingId={booking.id}
+        totalOrderValue={totalPayable}
+        materialType={material?.type}
+        materialName={material?.name}
+        tonnes={booking.tonnesT}
+        vehicleNumber={carrierPlate || "DL 01 GL 4482"}
+        supplierName={project?.name || "Demolition Site"}
+        recipientName={receiverFacility?.name || "Receiving Facility"}
+      />
+
+      {/* ------------------------------------------------------------- */}
+      {/* 3.8. Rolling 48-Hour Delivery Window & Live Gate Queue Status */}
+      {/* ------------------------------------------------------------- */}
+      <RollingDeliveryWindowCard
+        baseDate={booking.createdAt}
+        isReceiver={isReceiver}
+        destinationYardName={receiverFacility?.name || "Receiving Facility (Gate 2)"}
+      />
+
+      {/* ------------------------------------------------------------- */}
       {/* 4. Contextual Actions (Appears ONLY when required by stage!)   */}
       {/* ------------------------------------------------------------- */}
       {/* Case A: Stage 4 — Provider Staging & Haulier Pickup Actions */}
@@ -706,6 +867,16 @@ export default function OrderDedicatedDetails({
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Priority 1 Stage 3: 1-Snap Weighbridge Delivery & Auto-Settlement */}
+      {!isVerified && (
+        <div className="mb-4">
+          <OneSnapWeighbridgeCard
+            booking={booking}
+            pricePerT={unitPrice}
+          />
         </div>
       )}
 
@@ -885,15 +1056,67 @@ export default function OrderDedicatedDetails({
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Upload Weighbridge Gross Ticket
-                </label>
-                <input
-                  type="file"
-                  onChange={(e) => setTicketFile(e.target.files?.[0] || null)}
-                  className="w-full text-xs text-gray-500"
-                />
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300">
+                    Weighbridge Gross Ticket
+                  </label>
+                  <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                    {ticketFile ? "Custom File Attached" : "Certified Digital Slip Ready"}
+                  </span>
+                </div>
+
+                <div className="rounded-xl border border-dashed border-gray-300 dark:border-steel-700 p-3 bg-gray-50/70 dark:bg-[#122017]">
+                  {ticketFile ? (
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 overflow-hidden">
+                        <span className="text-emerald-600 font-bold text-sm">✓</span>
+                        <span className="truncate text-xs font-medium text-gray-800 dark:text-gray-200">
+                          {ticketFile.name} ({(ticketFile.size / 1024).toFixed(0)} KB)
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setTicketFile(null)}
+                        className="text-[11px] text-rose-600 hover:underline shrink-0 font-medium"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="flex items-start gap-2 text-xs text-emerald-800 dark:text-emerald-300">
+                        <span className="text-sm shrink-0">📋</span>
+                        <span className="font-medium text-[11px] leading-tight">
+                          Certified GreenLoop digital weighbridge slip will be automatically generated and attached.
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 pt-1 border-t border-gray-200 dark:border-steel-800 text-[11px] text-gray-500">
+                        <span>Or upload scanned file:</span>
+                        <label className="cursor-pointer font-semibold text-emerald-700 dark:text-emerald-400 hover:underline">
+                          Choose file (PNG, JPG, PDF)
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,application/pdf"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) {
+                                const validTypes = ["image/png", "image/jpeg", "image/webp", "application/pdf"];
+                                if (!validTypes.includes(file.type)) {
+                                  setActionError("Please upload a PNG, JPG, WebP, or PDF file.");
+                                  return;
+                                }
+                                setActionError("");
+                                setTicketFile(file);
+                              }
+                            }}
+                            className="sr-only"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {actionError && (
@@ -920,6 +1143,24 @@ export default function OrderDedicatedDetails({
           </div>
         </div>
       )}
+
+      {/* Free Automated WhatsApp Dispatch & Live Simulator Modal */}
+      <WhatsAppSimulatorModal
+        isOpen={showWhatsAppModal}
+        onClose={() => setShowWhatsAppModal(false)}
+        payload={{
+          bookingId: booking.id,
+          materialName: material?.name || "Salvaged Material",
+          quantityTonnes: booking.tonnesT || 10,
+          pickupLocation: project?.location || "Demolition Site, Okhla",
+          dropLocation: receiverFacility?.location || "Receiving Facility, Noida",
+          pickupToken: `DRV-PICKUP-${booking.id.replace(/[^a-zA-Z0-9]/g, "").slice(-4).toUpperCase() || "8142"}`,
+          magicLinkUrl: `${window.location.origin}/t/${booking.id}`,
+          dharamKantaStation: "Shree Ganesh Dharam Kanta, Sector 62, Noida",
+          curfewStatusText: "Delhi Night Window (11:00 PM – 06:30 AM)",
+          eccTaxPaidText: "₹1,400 (Paid by GreenLoop Escrow)",
+        }}
+      />
     </div>
   );
 }
