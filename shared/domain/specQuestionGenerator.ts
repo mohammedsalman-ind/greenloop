@@ -22,6 +22,72 @@ export interface SpecQuestion {
   explanation?: string;
 }
 
+/**
+ * Generate dynamic spec questions based on material name and OCR extracted keywords.
+ *
+ * - Looks up the MATERIAL_PATTERNS table for matching keywords.
+ * - Returns up to 4 related DynamicQuestion objects.
+ * - Each question includes an "Other / Enter manually" option and an "I don't know" option.
+ * - If no pattern matches, returns a generic fallback set of two questions.
+ */
+export function generateDynamicSpecQuestions(materialName: string, ocrTexts: string[]): any[] {
+  const lowerName = (materialName || "").toLowerCase();
+  const clues = [...ocrTexts, lowerName].join(" ").toLowerCase();
+
+  // Find first matching pattern
+  const match = MATERIAL_PATTERNS.find((p) =>
+    p.keywords.some((kw) => clues.includes(kw.toLowerCase()))
+  );
+
+  const baseQuestions = match ? match.questions : [];
+
+  // Convert SpecQuestion to DynamicQuestion shape used by frontend
+  const toDynamic = (sq: any) => {
+    const opts = [...sq.options];
+    // Ensure "Other" and "I don't know" options exist
+    if (!opts.includes("Other / Enter manually")) opts.push("Other / Enter manually");
+    if (!opts.includes("I don't know")) opts.push("I don't know");
+    return {
+      id: sq.id,
+      stepCategory: "specs",
+      stepCategoryLabel: "Material Specifications",
+      title: sq.label,
+      subtitle: sq.explanation || "",
+      options: opts.map((o) => ({ label: o, value: o, isOther: o === "Other / Enter manually" })),
+      allowSkip: true,
+      helpText: "Select an option or provide a custom value.",
+    };
+  };
+
+  const dynamic = (baseQuestions.length ? baseQuestions : []).slice(0, 4).map(toDynamic);
+
+  // Fallback generic questions if none matched
+  if (dynamic.length === 0) {
+    return [
+      {
+        id: "material_condition",
+        stepCategory: "condition",
+        stepCategoryLabel: "Condition",
+        title: "What is the material condition?",
+        subtitle: "",
+        options: [
+          { label: "Excellent", value: "Excellent" },
+          { label: "Good", value: "Good" },
+          { label: "Fair", value: "Fair" },
+          { label: "Poor", value: "Poor" },
+          { label: "Other / Enter manually", value: "Other / Enter manually", isOther: true },
+          { label: "I don't know", value: "I don't know" },
+        ],
+        allowSkip: true,
+        helpText: "Select the best description.",
+      },
+    ];
+  }
+  return dynamic;
+}
+
+
+
 export interface SpecQuestionsResponse {
   material: string;
   normalizedMaterial: string;
