@@ -142,6 +142,7 @@ export interface PassportPriceValue {
   min?: number;
   max?: number;
   rationale?: string;
+  sources?: Array<{ title: string; url: string }>;
 }
 
 export interface PassportPricing {

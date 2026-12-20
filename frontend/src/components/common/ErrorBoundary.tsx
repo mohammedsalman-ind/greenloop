@@ -52,10 +52,10 @@ export class ErrorBoundary extends Component<Props, State> {
             <div className="mt-2 flex gap-3">
               <button
                 type="button"
-                onClick={() => window.location.reload()}
+                onClick={() => this.setState({ hasError: false, error: null })}
                 className="rounded-lg bg-loop-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-loop-700 transition"
               >
-                Reload
+                Try again
               </button>
               <button
                 type="button"

@@ -88,11 +88,14 @@ Respond ONLY with valid JSON conforming to this schema:
             temperature: 0.1,
           },
         }),
-        signal: AbortSignal.timeout(5000),
+        // Vision can take several seconds for phone photos. Five seconds caused
+        // valid requests to be discarded before Gemini returned a result.
+        signal: AbortSignal.timeout(15000),
       });
 
       if (!resp.ok) {
         console.warn(`Gemini vision request with model ${modelName} returned status ${resp.status}`);
+        if ([401, 403, 429].includes(resp.status)) break;
         continue;
       }
 
@@ -153,6 +156,7 @@ Respond ONLY with valid JSON conforming to this schema:
       };
     } catch (err) {
       console.warn(`Vision attempt with ${modelName} failed:`, err?.message || err);
+      if (err?.message === "fetch failed" || err?.name === "AbortError") break;
     }
   }
 

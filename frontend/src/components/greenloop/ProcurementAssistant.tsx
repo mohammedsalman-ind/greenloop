@@ -18,6 +18,7 @@ import type { Booking, ProviderMaterialListing, MaterialPassport } from "@shared
 import { cn, formatDate, formatINR, formatINRPerT, materialTypeLabel } from "@/utils";
 import { TruckDelivery } from "@/icons";
 import GreenEnergyOrb from "@/components/common/GreenEnergyOrb";
+import { api } from "@/lib/api";
 
 function getMaterialName(mat: MaterialPassport | ProviderMaterialListing | undefined): string {
   if (!mat) return "Reclaimed Material";
@@ -290,6 +291,47 @@ export default function ProcurementAssistant({
             "Show structural steel inventory",
             "Show reclaimed brick listings",
           ];
+        }
+      }
+
+      if (intent === "general_help") {
+        try {
+          const aiReply = await api<{ text?: string; source?: string }>("/ai/chat", "POST", {
+            message: trimmed,
+            workspace: "receiver",
+            datasetSummary: {
+              providerListings: (dataset.providerListings || []).slice(0, 12).map((item) => ({
+                name: item.name,
+                type: item.materialType,
+                availableT: item.availableT,
+                pricePerT: item.pricePerT,
+                location: item.location,
+                grade: item.grade,
+                condition: item.condition,
+                listingStatus: item.listingStatus,
+              })),
+              demands: (dataset.demands || []).slice(0, 12).map((item) => ({
+                materialType: item.materialType,
+                requiredT: item.requiredT,
+                location: item.location,
+                status: item.status,
+                budgetPerT: item.budgetPerT,
+              })),
+              bookings: userBookings.slice(0, 8).map((item) => ({
+                tonnesT: item.tonnesT,
+                status: item.status,
+                createdAt: item.createdAt,
+              })),
+            },
+          });
+          if (aiReply.source === "gemini" && aiReply.text) {
+            responseText = aiReply.text;
+            cards = undefined;
+            orderConfirmation = undefined;
+            orderBooking = undefined;
+          }
+        } catch {
+          // Keep the local inventory-aware reply when generative AI is unavailable.
         }
       }
 

@@ -73,7 +73,13 @@ export function createMarketPricingService({
         location: location || "Delhi-NCR",
       });
 
-      if (aiPricing && aiPricing.marketBenchmark && aiPricing.aiSuggestedPrice) {
+      if (
+        aiPricing &&
+        aiPricing.marketBenchmark &&
+        aiPricing.aiSuggestedPrice &&
+        aiPricing.marketBenchmark.status === "external_quotes"
+      ) {
+        const marketStatus = aiPricing.marketBenchmark.status || aiPricing.marketData?.status || "fallback_estimate";
         return {
           ...deterministic,
           marketBenchmark: {
@@ -81,24 +87,28 @@ export function createMarketPricingService({
             ...aiPricing.marketBenchmark,
             amount: aiPricing.marketBenchmark.amount || aiPricing.marketBenchmark.median || deterministic.marketBenchmark.amount,
             source: aiPricing.marketBenchmark.source || "North India Live Scrap Mandi Feed",
-            confidence: aiPricing.marketBenchmark.confidence || 0.9,
+            confidence: aiPricing.marketBenchmark.confidence ?? null,
+            sources: aiPricing.marketBenchmark.sources || aiPricing.marketData?.sources || [],
             location: location || aiPricing.marketBenchmark.location,
             timestamp: pricingTimestamp,
-            status: "external_quotes",
+            status: marketStatus,
           },
           aiSuggestedPrice: {
             ...deterministic.aiSuggestedPrice,
             ...aiPricing.aiSuggestedPrice,
             amount: aiPricing.aiSuggestedPrice.amount || deterministic.aiSuggestedPrice.amount,
             rationale: aiPricing.aiSuggestedPrice.rationale || deterministic.aiSuggestedPrice.rationale,
-            confidence: aiPricing.aiSuggestedPrice.confidence || 0.88,
+            confidence: aiPricing.aiSuggestedPrice.confidence ?? null,
             source: aiPricing.aiSuggestedPrice.source || "GreenLoop Circular Market Intelligence",
           },
           marketData: {
-            status: "ok",
+            status: marketStatus,
             query: `${passport.name || passport.type} in ${location || 'Delhi-NCR'}`,
             retrievedAt: pricingTimestamp,
-            reason: aiPricing.aiSuggestedPrice?.rationale || aiPricing.marketData?.reason || "Live market rates retrieved from regional secondary trade indices.",
+            sources: aiPricing.marketData?.sources || aiPricing.marketBenchmark.sources || [],
+            reason: aiPricing.marketData?.reason || (marketStatus === "external_quotes"
+              ? aiPricing.aiSuggestedPrice?.rationale || "Current market results were retrieved from external sources."
+              : "Live market sources are unavailable; this is a regional estimate."),
           },
         };
       }
@@ -125,11 +135,25 @@ export function createMarketPricingService({
     const quotes = normalizeQuotes(marketData);
     const result = {
       ...deterministic,
+      marketBenchmark: {
+        ...deterministic.marketBenchmark,
+        source: quotes.length ? "Public market listings (cited)" : "GreenLoop regional benchmark (estimate; live market data unavailable)",
+        status: quotes.length ? "external_quotes" : "fallback_estimate",
+        confidence: quotes.length ? Math.min(0.6, 0.3 + quotes.length * 0.05) : null,
+      },
+      aiSuggestedPrice: {
+        ...deterministic.aiSuggestedPrice,
+        source: quotes.length ? "GreenLoop estimate based on cited market listings" : "GreenLoop indicative estimate",
+        status: quotes.length ? "external_quotes" : "fallback_estimate",
+        confidence: quotes.length ? Math.min(0.6, 0.3 + quotes.length * 0.05) : null,
+      },
       marketData: {
-        status: marketData?.status || "unavailable",
+        status: quotes.length ? "external_quotes" : "fallback_estimate",
         query: marketData?.query || null,
         retrievedAt: marketData?.retrievedAt || pricingTimestamp,
-        reason: marketData?.reason || null,
+        reason: quotes.length
+          ? marketData?.reason || "Current external market listings were found."
+          : "Live market sources are unavailable; this is a regional estimate, not a real-time quote.",
       },
     };
 

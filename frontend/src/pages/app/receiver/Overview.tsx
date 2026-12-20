@@ -73,7 +73,7 @@ function ActivityCard({
   return (
     <Link
       to={to}
-      className="group relative isolate flex min-h-[64px] sm:min-h-[68px] min-w-0 items-center gap-2.5 overflow-hidden rounded-xl border border-white/75 bg-white/90 p-2.5 shadow-[0_4px_14px_rgba(10,35,22,0.14)] transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_8px_20px_rgba(10,35,22,0.2)] dark:border-white/10 dark:bg-[#15231b]/90"
+      className="group relative isolate flex min-h-[88px] sm:min-h-[100px] min-w-0 items-center gap-3 overflow-hidden rounded-2xl border border-white/75 bg-white/90 p-3.5 shadow-[0_4px_14px_rgba(10,35,22,0.14)] transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_8px_20px_rgba(10,35,22,0.2)] dark:border-white/10 dark:bg-[#15231b]/90"
     >
       <img
         src={image.src}
@@ -87,24 +87,24 @@ function ActivityCard({
         aria-hidden="true"
       />
       <span
-        className="relative z-10 flex size-8 shrink-0 items-center justify-center rounded-lg border border-white/90 bg-white text-[#16733d] shadow-xs dark:border-white/15 dark:bg-[#223829] dark:text-[#88e89f]"
+        className="relative z-10 flex size-10 shrink-0 items-center justify-center rounded-xl border border-white/90 bg-white text-[#16733d] shadow-xs dark:border-white/15 dark:bg-[#223829] dark:text-[#88e89f]"
         aria-hidden="true"
       >
         {icon}
       </span>
       <span className="relative z-10 min-w-0 flex-1">
-        <span className="block truncate font-archivo text-base font-bold leading-tight tracking-tight text-[#14271a] dark:text-white sm:text-lg">
+        <span className="block truncate font-archivo text-xl font-bold leading-tight tracking-tight text-[#14271a] dark:text-white sm:text-2xl">
           {value}
         </span>
-        <span className="block truncate text-[11px] font-bold leading-tight text-[#263b2c] dark:text-[#f0f4ef]">
+        <span className="block truncate text-xs font-bold leading-tight text-[#263b2c] sm:text-[13px] dark:text-[#f0f4ef]">
           {label}
         </span>
-        <span className="block truncate text-[9.5px] font-medium leading-tight text-[#28613c] dark:text-[#a6d8b1]">
+        <span className="block truncate text-[11px] font-medium leading-tight text-[#28613c] sm:text-xs dark:text-[#a6d8b1]">
           {detail}
         </span>
       </span>
       <span
-        className="relative z-10 ms-auto flex size-6 shrink-0 items-center justify-center rounded-full border border-white/90 bg-white/90 text-xs text-[#263b2c] shadow-xs transition-transform group-hover:translate-x-0.5 dark:border-white/20 dark:bg-[#15251b] dark:text-white"
+        className="relative z-10 ms-auto flex size-7 shrink-0 items-center justify-center rounded-full border border-white/90 bg-white/90 text-sm text-[#263b2c] shadow-xs transition-transform group-hover:translate-x-0.5 dark:border-white/20 dark:bg-[#15251b] dark:text-white"
         aria-hidden="true"
       >
         →
@@ -372,12 +372,12 @@ export default function Overview() {
           className="absolute inset-0 -z-10 bg-gradient-to-t from-[#08170d]/95 via-transparent to-[#07120b]/25"
           aria-hidden="true"
         />
-        <div className="relative z-10 mx-auto flex w-full max-w-[1600px] flex-col px-4 pb-4 pt-20 sm:px-6 sm:pb-5 sm:pt-24 lg:px-8 lg:pb-6 lg:pt-26 xl:px-10">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="relative z-10 mx-auto flex w-full max-w-[1600px] flex-col px-4 pb-6 pt-20 sm:px-6 sm:pb-8 sm:pt-24 lg:px-8 lg:pb-10 lg:pt-26 xl:px-10">
+          <div className="flex flex-wrap items-baseline justify-between gap-3">
             <div>
-              <p className="flex items-center gap-1.5 text-xs font-semibold text-[#8bf1a0] sm:text-sm">
+              <p className="flex items-center gap-2 text-sm font-semibold text-[#8bf1a0] sm:text-base">
                 <span
-                  className="flex size-4 items-center justify-center rounded-full bg-[#65df81] text-[10px] text-[#0c3319]"
+                  className="flex size-5 items-center justify-center rounded-full bg-[#65df81] text-xs text-[#0c3319]"
                   aria-hidden="true"
                 >
                   ↻
@@ -387,7 +387,7 @@ export default function Overview() {
               </p>
               <h1
                 id="receiver-home-title"
-                className="mt-1 font-archivo text-xl font-bold tracking-tight text-white drop-shadow-[0_2px_12px_rgba(0,0,0,.3)] sm:text-2xl lg:text-[1.7rem] leading-tight"
+                className="mt-2 font-archivo text-2xl font-bold leading-tight tracking-tight text-white drop-shadow-[0_2px_12px_rgba(0,0,0,.3)] sm:text-3xl lg:text-[2.15rem]"
               >
                 Find quality construction materials{" "}
                 <span className="text-[#75e98b]">for a greener future.</span>
@@ -395,14 +395,14 @@ export default function Overview() {
             </div>
             <Link
               to="/app/dashboard"
-              className="text-xs font-semibold text-white/80 underline decoration-white/35 underline-offset-4 transition hover:text-[#8bf1a0] sm:text-sm"
+              className="text-sm font-semibold text-white/80 underline decoration-white/35 underline-offset-4 transition hover:text-[#8bf1a0] sm:text-base"
             >
               View dashboard <span aria-hidden="true">→</span>
             </Link>
           </div>
 
-          <section aria-label="Receiver activity" className="relative z-10 mt-3.5 sm:mt-4">
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+          <section aria-label="Receiver activity" className="relative z-10 mt-5 sm:mt-6">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-2 lg:grid-cols-5 lg:gap-4">
               <ActivityCard
                 icon={<TaskIcon className="size-4" />}
                 label="Negotiations"
@@ -437,19 +437,19 @@ export default function Overview() {
               />
               <Link
                 to="/app/dashboard"
-                className="group relative flex min-h-[64px] sm:min-h-[68px] min-w-0 items-center justify-between gap-2 overflow-hidden rounded-xl border border-[#78db8d]/45 bg-[#0c2918]/90 p-2.5 text-white shadow-[0_4px_14px_rgba(4,26,13,.2)] backdrop-blur-xl transition duration-300 hover:-translate-y-0.5 hover:border-[#94f2a6] hover:bg-[#10351e]/95"
+                className="group relative flex min-h-[88px] min-w-0 items-center justify-between gap-3 overflow-hidden rounded-2xl border border-[#78db8d]/45 bg-[#0c2918]/90 p-3.5 text-white shadow-[0_4px_14px_rgba(4,26,13,.2)] backdrop-blur-xl transition duration-300 hover:-translate-y-0.5 hover:border-[#94f2a6] hover:bg-[#10351e]/95 sm:min-h-[100px]"
               >
                 <span className="relative z-10 min-w-0 flex-1">
-                  <span className="block text-[8.5px] font-bold uppercase tracking-[0.14em] text-white/70">Your Impact</span>
-                  <span className="mt-0.5 block truncate font-archivo text-base font-bold leading-tight tracking-tight sm:text-lg">{receivedT.toFixed(1)} tonnes</span>
-                  <span className="block text-[10px] text-white/75 leading-tight">Material received</span>
+                  <span className="block text-[10px] font-bold uppercase tracking-[0.14em] text-white/70">Your Impact</span>
+                  <span className="mt-1 block truncate font-archivo text-xl font-bold leading-tight tracking-tight sm:text-2xl">{receivedT.toFixed(1)} tonnes</span>
+                  <span className="block text-xs leading-tight text-white/75">Material received</span>
                   <span className="mt-0.5 block truncate text-[9.5px] font-semibold text-[#8cf19e]">Keep making a difference <span aria-hidden="true">→</span></span>
                 </span>
-                <span className="flex h-7 shrink-0 items-end gap-1 pe-0.5 opacity-90" aria-label={`${receivedRecords.length} verified material records`}>
+                <span className="flex h-9 shrink-0 items-end gap-1 pe-0.5 opacity-90" aria-label={`${receivedRecords.length} verified material records`}>
                   {Array.from({ length: 6 }, (_, index) => {
                     const record = receivedRecords.slice(-6)[index];
                     const height = record && maxReceivedT > 0
-                      ? Math.max(6, Math.round((record.acceptedT / maxReceivedT) * 24))
+                      ? Math.max(8, Math.round((record.acceptedT / maxReceivedT) * 32))
                       : 6;
                     return (
                       <span

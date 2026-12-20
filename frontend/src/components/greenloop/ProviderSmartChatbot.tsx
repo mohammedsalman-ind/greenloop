@@ -70,7 +70,7 @@ export default function ProviderSmartChatbot({
       // First attempt direct Gemini / AI Chat endpoint
       const res = await fetch("/api/ai/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-GreenLoop-Client": "web" },
         body: JSON.stringify({
           message: text,
           dataset: {

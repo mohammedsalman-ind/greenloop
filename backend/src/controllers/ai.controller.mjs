@@ -101,7 +101,10 @@ Respond ONLY with valid JSON conforming to this schema:
             signal: AbortSignal.timeout(8000),
           });
 
-          if (!response.ok) continue;
+          if (!response.ok) {
+            if ([401, 403, 429].includes(response.status)) break;
+            continue;
+          }
           const data = await response.json();
           const textContent = data.candidates?.[0]?.content?.parts?.[0]?.text;
           if (!textContent) continue;
@@ -129,6 +132,7 @@ Respond ONLY with valid JSON conforming to this schema:
             }));
           }
         } catch {
+          // A network failure or quota error will not improve by trying another model.
           // try next model
         }
       }
@@ -202,6 +206,7 @@ export async function fetchGeminiMarketPriceIntelligence({
     try {
       let liveWebContext = '';
       let liveWebSource = '';
+      let liveWebSources = [];
       const tavilyKey = process.env.TAVILY_API_KEY;
       if (tavilyKey) {
         try {
@@ -220,6 +225,10 @@ export async function fetchGeminiMarketPriceIntelligence({
           if (tavRes.ok) {
             const tavData = await tavRes.json();
             if (Array.isArray(tavData.results) && tavData.results.length > 0) {
+              liveWebSources = tavData.results
+                .filter((result) => typeof result.url === 'string' && result.url.startsWith('https://'))
+                .slice(0, 5)
+                .map((result) => ({ title: result.title || new URL(result.url).hostname, url: result.url }));
               liveWebContext = tavData.results
                 .map((r) => `[Source: ${r.title} (${r.url})]: ${r.content?.slice(0, 300)}`)
                 .join('\n');
@@ -275,6 +284,7 @@ Respond ONLY with valid JSON conforming to this schema:
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               contents: [{ parts: [{ text: prompt }] }],
+              ...(!liveWebContext ? { tools: [{ google_search: {} }] } : {}),
               generationConfig: {
                 responseMimeType: 'application/json',
                 temperature: 0.15,
@@ -283,10 +293,19 @@ Respond ONLY with valid JSON conforming to this schema:
             signal: AbortSignal.timeout(8000),
           });
 
-          if (!response.ok) continue;
+          if (!response.ok) {
+            if ([401, 403, 429].includes(response.status)) break;
+            continue;
+          }
           const data = await response.json();
-          const textContent = data.candidates?.[0]?.content?.parts?.[0]?.text;
+          const candidate = data.candidates?.[0];
+          const textContent = candidate?.content?.parts?.map((part) => part.text || '').join('');
           if (!textContent) continue;
+
+          const groundingSources = (candidate?.groundingMetadata?.groundingChunks || [])
+            .map((chunk) => chunk.web)
+            .filter((web) => typeof web?.uri === 'string' && web.uri.startsWith('https://'))
+            .map((web) => ({ title: web.title || new URL(web.uri).hostname, url: web.uri }));
 
           let rawText = textContent.trim();
           if (rawText.startsWith('```json')) {
@@ -298,8 +317,12 @@ Respond ONLY with valid JSON conforming to this schema:
           if (jsonMatch) rawText = jsonMatch[0];
 
           const parsed = JSON.parse(rawText);
-          const liveSource = liveWebSource || parsed.marketBenchmark?.source || benchmarkSource;
-          if (parsed && parsed.marketBenchmark && parsed.aiSuggestedPrice) {
+          const sources = liveWebSources.length ? liveWebSources : groundingSources;
+          const hasLiveSources = Boolean(liveWebContext || sources.length);
+          const liveSource = hasLiveSources
+            ? (liveWebSource || 'Gemini + Google Search')
+            : 'Indicative GreenLoop estimate';
+          if (parsed && parsed.marketBenchmark && parsed.aiSuggestedPrice && hasLiveSources) {
             return {
               marketBenchmark: {
                 amount: parsed.marketBenchmark.median || parsed.marketBenchmark.amount || benchmarkMedian,
@@ -308,6 +331,7 @@ Respond ONLY with valid JSON conforming to this schema:
                 median: parsed.marketBenchmark.median || benchmarkMedian,
                 unit: 'INR / Tonne',
                 source: liveSource,
+                sources,
                 location: targetLocation,
                 confidence: parsed.marketBenchmark.confidence ?? 0.88,
                 timestamp: new Date().toISOString(),
@@ -321,6 +345,8 @@ Respond ONLY with valid JSON conforming to this schema:
                 rationale: parsed.aiSuggestedPrice.rationale || defaultRationale,
               },
               marketData: {
+                status: 'external_quotes',
+                sources,
                 reason: parsed.aiSuggestedPrice.rationale || defaultRationale,
               },
             };
@@ -352,26 +378,78 @@ Respond ONLY with valid JSON conforming to this schema:
         max: Math.round(localPricing.suggestedAskingPricePerT * 1.15),
         median: localPricing.suggestedAskingPricePerT,
         unit: 'INR / Tonne',
-        source: localPricing.source || `${targetLocation} Secondary Materials Index`,
+        source: 'GreenLoop regional benchmark (estimate; live market data unavailable)',
         location: targetLocation,
         confidence: (localPricing.confidencePercent || 90) / 100,
         timestamp: new Date().toISOString(),
-        status: 'external_quotes',
+        status: 'fallback_estimate',
       },
       aiSuggestedPrice: {
         amount: localPricing.suggestedAskingPricePerT,
         unit: 'INR / Tonne',
         confidence: (localPricing.confidencePercent || 90) / 100,
-        source: 'GreenLoop Circular Market Intelligence',
+        source: 'GreenLoop indicative estimate',
         rationale: localPricing.explanation,
       },
       marketData: {
-        reason: localPricing.explanation,
+        status: 'fallback_estimate',
+        reason: 'Live market sources could not be reached. The displayed value is a regional estimate, not a real-time quote.',
       },
     };
   }
 
-  return localPricing;
+  return {
+    ...localPricing,
+    marketData: {
+      status: 'unavailable',
+      query: `${targetMaterial} in ${targetLocation}`,
+      retrievedAt: new Date().toISOString(),
+      reason: localPricing?.explanation || 'No live market source or regional estimate is available for this material yet.',
+    },
+  };
+}
+
+async function generateAssistantReply({ message, workspace, datasetSummary }) {
+  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.API_KEY;
+  if (!apiKey || !message) return null;
+
+  const safeContext = {
+    providerListings: Array.isArray(datasetSummary?.providerListings)
+      ? datasetSummary.providerListings.slice(0, 12).map(({ name, type, materialType, availableT, quantityT, pricePerT, location, grade, condition, listingStatus }) => ({
+        name, type, materialType, availableT, quantityT, pricePerT, location, grade, condition, listingStatus,
+      }))
+      : [],
+    demands: Array.isArray(datasetSummary?.demands)
+      ? datasetSummary.demands.slice(0, 12).map(({ materialType, requiredT, location, status, budgetPerT }) => ({
+        materialType, requiredT, location, status, budgetPerT,
+      }))
+      : [],
+    bookings: Array.isArray(datasetSummary?.bookings)
+      ? datasetSummary.bookings.slice(0, 8).map(({ materialType, tonnesT, status, createdAt }) => ({
+        materialType, tonnesT, status, createdAt,
+      }))
+      : [],
+  };
+  const prompt = `You are GreenLoop's ${workspace === 'receiver' ? 'receiver procurement' : 'provider operations'} assistant. Give concise, practical help in the user's language. Use the supplied GreenLoop context only for facts about listings, demands, and orders. Do not claim to create or change records; explain how the user can complete that action in the app. If the context lacks an answer, say so plainly.\n\nWorkspace context:\n${JSON.stringify(safeContext)}\n\nUser message:\n${String(message).slice(0, 4000)}`;
+
+  try {
+    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.25, maxOutputTokens: 700 },
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    const answer = data.candidates?.[0]?.content?.parts?.map((part) => part.text || '').join('').trim();
+    return answer || null;
+  } catch (error) {
+    console.warn('Gemini assistant reply unavailable:', error?.message || error);
+    return null;
+  }
 }
 
 /**
@@ -603,8 +681,27 @@ export function createAiController() {
       const message = body?.message || '';
       const dataset = body?.dataset || { materials: [], providerListings: [], demands: [], projects: [] };
       const user = body?.user;
-
       const localResponse = generateProviderAssistantResponse(message, dataset, user);
+
+      if (localResponse.intent === 'general_help' || body?.workspace === 'receiver') {
+        const reply = await generateAssistantReply({
+          message,
+          workspace: body?.workspace === 'receiver' ? 'receiver' : 'provider',
+          datasetSummary: body?.datasetSummary || dataset,
+        });
+        if (reply) {
+          sendJson(res, 200, {
+            id: `assistant-${Date.now()}`,
+            sender: 'assistant',
+            timestamp: new Date().toISOString(),
+            text: reply,
+            intent: 'general_help',
+            source: 'gemini',
+          });
+          return true;
+        }
+      }
+
       sendJson(res, 200, {
         ...localResponse,
         source: 'greenloop-nlp-engine',

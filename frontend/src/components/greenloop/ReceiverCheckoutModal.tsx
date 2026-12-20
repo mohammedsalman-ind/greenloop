@@ -240,15 +240,18 @@ export default function ReceiverCheckoutModal({
   const handleApprovePayment = useCallback(async () => {
     if (!currentAttempt?.providerReference || approving) return;
     setApproving(true);
+    setErrorMessage("");
     try {
       const res = await fetch(`/api/payments/session/${encodeURIComponent(currentAttempt.providerReference)}/approve`, {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
       });
-      const data = await res.json();
-      if (res.ok && data?.success) {
+      const data = await res.json().catch(() => null);
+      const paymentStatus = data?.session?.status ?? data?.session?.paymentStatus;
+      if (res.ok && data?.success && paymentStatus === "paid") {
         stopPolling();
-        setTxReference(data.session?.transactionReference || `UPI-GL-${Math.random().toString(36).slice(2, 9).toUpperCase()}`);
+        setTxReference(data.session?.transactionReference || currentAttempt.providerReference);
         setCurrentAttempt((prev) => (prev ? { ...prev, paymentStatus: "paid" } : null));
         setStep("success");
         const bId = activeBooking?.id || initialBooking?.id;
@@ -260,7 +263,7 @@ export default function ReceiverCheckoutModal({
           detail: { payment: paidAttempt, bookingId: bId }
         }));
       } else {
-        throw new Error(data?.error || "Payment approval failed.");
+        throw new Error(data?.error || "Escrow authorization was not confirmed. Please retry.");
       }
     } catch (err) {
       console.error("Payment approval error:", err);
@@ -545,6 +548,11 @@ export default function ReceiverCheckoutModal({
                   </div>
 
                   {/* Real-time sync & auto-approve indicator */}
+                  {errorMessage && (
+                    <div role="alert" className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-left text-xs font-medium text-rose-800 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200">
+                      Authorization failed: {errorMessage}
+                    </div>
+                  )}
                   <div className="mt-4 flex items-center justify-center gap-2 rounded-xl bg-emerald-50/70 py-2.5 px-3.5 text-xs text-emerald-900 border border-emerald-100/60 dark:bg-emerald-950/40 dark:text-emerald-300">
                     <span className="relative flex size-2.5">
                       <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75" />

@@ -1172,7 +1172,7 @@ export default function UnifiedOrderWorkspace({
                   )}
 
                   {/* Role Action: Verification Form for Receiver when pending */}
-                  {isReceiver && verification.status === "pending" && (
+                  {isReceiver && verification?.status === "pending" && (
                     <div className="rounded-lg border border-steel-300 bg-steel-50/80 p-3.5 dark:border-steel-700 dark:bg-steel-900/60">
                       <h5 className="font-archivo text-xs font-bold text-ink-900 dark:text-white">
                         Perform Quantity Reconciliation & Acceptance

@@ -11,9 +11,6 @@ import { api } from "@/lib/api";
 import { cn, formatDate, formatINR, formatINRPerT, materialTypeLabel } from "@/utils";
 import LandedCostCard from "@/components/greenloop/LandedCostCard";
 import { AssetReuseTierBadge } from "@/components/greenloop/AssetReuseTierBadge";
-import { DirectReuseComparisonBanner } from "@/components/greenloop/DirectReuseComparisonBanner";
-import NablCertificationCard from "@/components/greenloop/NablCertificationCard";
-import NablLabCertificationModal from "@/components/greenloop/NablLabCertificationModal";
 import AllocateSurplusModal from "@/components/greenloop/AllocateSurplusModal";
 import { Modal } from "@/components/ui/modal";
 import { ShoppingCartIcon } from "@/icons";
@@ -82,7 +79,6 @@ export default function MaterialPassportView({
   const [deleteError, setDeleteError] = useState("");
 
   const [showEditModal, setShowEditModal] = useState(false);
-  const [nablModalOpen, setNablModalOpen] = useState(false);
   const [editPrice, setEditPrice] = useState("");
   const [editCondition, setEditCondition] = useState<"good" | "fair" | "poor">("good");
   const [editGrade, setEditGrade] = useState<"A" | "B" | "C">("A");
@@ -689,28 +685,6 @@ export default function MaterialPassportView({
             )}
           </div>
         )}
-
-        {/* Direct Reuse vs Downcycling Superpower Banner */}
-        <DirectReuseComparisonBanner
-          materialType={material.type}
-          materialName={material.name}
-          quantityT={material.quantityT}
-          pricePerT={material.pricePerT}
-        />
-
-        {/* NABL Lab Test & IS Code Certification Card */}
-        <NablCertificationCard
-          material={material}
-          onRequestLabPickup={() => setNablModalOpen(true)}
-          onSimulateImmediateCertification={async () => {
-            try {
-              await api('/lab-test/complete-demo', 'POST', { materialId: material.id });
-            } catch (e) {
-              console.error(e);
-            }
-          }}
-          canManage={mode === "provider"}
-        />
 
         {/* Primary Call to Action Button Row */}
         {mode === "receiver" ? (
@@ -1591,13 +1565,6 @@ export default function MaterialPassportView({
           )}
         </Modal>
       )}
-      <NablLabCertificationModal
-        material={material}
-        isOpen={nablModalOpen}
-        onClose={() => setNablModalOpen(false)}
-        onSuccess={() => setNablModalOpen(false)}
-      />
-
       {/* Floating Add to Cart Toast Notification */}
       {cartToast && (
         <div className="fixed bottom-6 right-6 z-50 flex items-center gap-3 rounded-2xl border border-emerald-400 bg-[#0f2d1b] px-4 py-3 text-white shadow-2xl animate-in fade-in slide-in-from-bottom-3">

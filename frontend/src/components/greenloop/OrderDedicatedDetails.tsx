@@ -1,12 +1,6 @@
-import OneSnapWeighbridgeCard from "@/components/greenloop/OneSnapWeighbridgeCard";
-import WhatsAppSimulatorModal from "@/components/greenloop/WhatsAppSimulatorModal";
 import { useState, useEffect } from "react";
 import { Link } from "react-router";
 import ReceiverCheckoutModal from "./ReceiverCheckoutModal";
-import { TwoStageEscrowCard } from "./TwoStageEscrowCard";
-import { EWayBillCard } from "./EWayBillCard";
-import { EsgInsuranceOrderCard } from "./EsgInsuranceOrderCard";
-import { RollingDeliveryWindowCard } from "./RollingDeliveryWindowCard";
 import { useGreenLoopStore } from "@/store/GreenLoopStore.helpers";
 import { useAuth } from "@/context/AuthContext.helpers";
 import { generateOrderInvoice, type OrderInvoiceData } from "@/lib/orderInvoice";
@@ -42,7 +36,7 @@ export default function OrderDedicatedDetails({
   // Local UI states
   const [copied, setCopied] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
-  const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
+  const [driverLinkCopied, setDriverLinkCopied] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [isGeneratingReceipt, setIsGeneratingReceipt] = useState(false);
@@ -141,6 +135,41 @@ export default function OrderDedicatedDetails({
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
+
+  const handleCopyDriverLink = async () => {
+    if (!booking.pickupToken) return;
+    const driverUrl = `${window.location.origin}/t/${encodeURIComponent(booking.pickupToken)}`;
+    try {
+      await navigator.clipboard.writeText(driverUrl);
+      setDriverLinkCopied(true);
+      window.setTimeout(() => setDriverLinkCopied(false), 2000);
+    } catch {
+      setActionError("Could not copy the driver link. Open the driver view and copy its address.");
+    }
+  };
+
+  const advanceProviderDelivery = async () => {
+    if (pickedEvent) {
+      setShowDispatchModal(true);
+      return;
+    }
+
+    setActionBusy(true);
+    setActionError("");
+    try {
+      await updateDeliveryAction(booking.id, readyEvent ? "picked-up" : "ready");
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Could not update the delivery stage.");
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const providerNextStepLabel = !readyEvent
+    ? "Mark cargo ready"
+    : !pickedEvent
+      ? "Confirm pickup"
+      : "Dispatch load";
 
   // Tax Invoice Download helper
   const handleDownloadInvoice = async () => {
@@ -372,7 +401,7 @@ export default function OrderDedicatedDetails({
                     <line x1="8" y1="2" x2="8" y2="6" />
                     <line x1="3" x2="21" y1="10" y2="10" />
                   </svg>
-                  <span>Rolling 48H Window (by {deliveryDateFormatted}) · 24x7 Night Tipping</span>
+                  <span>Scheduled delivery · {deliveryDateFormatted}</span>
                 </div>
 
                 {/* Logistics Mode */}
@@ -592,7 +621,7 @@ export default function OrderDedicatedDetails({
       {/* 3. Concise Payment & Escrow Section (Exact Reference Card)    */}
       {/* ------------------------------------------------------------- */}
       <div className="rounded-2xl border border-gray-200/90 bg-white p-5 sm:p-6 shadow-xs dark:border-steel-800 dark:bg-[#16271e]">
-        <div className="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-5">
+        <div className="flex flex-col 2xl:flex-row items-stretch 2xl:items-center justify-between gap-5">
           {/* Left: Wallet Icon and Explanation */}
           <div className="flex items-start sm:items-center gap-4 min-w-0 flex-1">
             <div className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-[#164b2d] dark:bg-emerald-950/60 dark:text-emerald-300 shadow-2xs">
@@ -601,7 +630,7 @@ export default function OrderDedicatedDetails({
                 <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" />
               </svg>
             </div>
-            <div>
+            <div className="min-w-0 flex-1">
               <h3 className="font-archivo text-base sm:text-lg font-bold text-gray-900 dark:text-white">
                 Payment &amp; Escrow
               </h3>
@@ -683,233 +712,38 @@ export default function OrderDedicatedDetails({
                 >
                   {isGeneratingReceipt ? "Generating…" : "Download Receipt (PDF)"}
                 </button>
+                {isProvider && !isDispatched && !isVerified && !isSettled && booking.status !== "cancelled" && (
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => void advanceProviderDelivery()}
+                    className="rounded-xl bg-[#164b2d] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#123e25] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {actionBusy ? "Updating…" : providerNextStepLabel}
+                  </button>
+                )}
               </div>
             )}
           </div>
         </div>
       </div>
 
-      {/* ------------------------------------------------------------- */}
-      {/* Transporter / Driver Role (Zero-Login Magic Link Card)        */}
-      {/* ------------------------------------------------------------- */}
-      <div className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-50/60 via-white to-gray-50/50 p-5 shadow-xs dark:border-emerald-500/20 dark:from-emerald-950/20 dark:via-[#16271e] dark:to-steel-900/60">
-        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+      {booking.pickupToken && (
+        <section className="flex flex-col gap-3 rounded-xl border border-steel-200 bg-white px-4 py-3 dark:border-steel-800 dark:bg-[#16271e] sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <div className="flex items-center gap-2">
-              <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900 dark:bg-amber-950 dark:text-amber-200 uppercase tracking-wide">
-                MCD/C&amp;D/2026/TRK-{booking.id.replace(/[^a-zA-Z0-9]/g, '').slice(-4).toUpperCase() || '8142'}
-              </span>
-              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                Transporter Magic Link
-              </span>
-            </div>
-            <h4 className="font-archivo text-base font-bold text-gray-900 dark:text-white mt-1">
-              🚚 Transporter / Driver View (Zero App Install)
-            </h4>
-            <p className="text-xs text-gray-600 dark:text-gray-300 mt-0.5 max-w-xl">
-              A signed, time-limited pickup link is issued only after payment is verified. Share it with the assigned driver for pickup confirmation and delivery details.
-            </p>
-            {booking.transportRequestId && (
-              <p className="mt-2 text-xs text-gray-600 dark:text-gray-300">
-                Transport request: <span className="font-mono font-semibold">{booking.transportRequestId}</span>
-              </p>
-            )}
-            {booking.pickupToken ? (
-              <p className="mt-2 break-all rounded-lg border border-emerald-200 bg-white/80 p-2 font-mono text-[10px] text-gray-700 dark:border-emerald-900 dark:bg-[#132219] dark:text-gray-200">
-                Pickup token · expires {booking.pickupTokenExpiresAt ? new Date(booking.pickupTokenExpiresAt).toLocaleString() : "in 7 days"}
-                <br />{booking.pickupToken}
-              </p>
-            ) : (
-              <p className="mt-2 text-xs font-medium text-amber-700 dark:text-amber-300">
-                The pickup token becomes available after successful payment.
-              </p>
-            )}
+            <h4 className="text-sm font-semibold text-gray-900 dark:text-white">Driver pickup link</h4>
+            <p className="mt-0.5 text-xs text-gray-600 dark:text-gray-300">Share pickup and delivery details with the assigned driver.</p>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {booking.pickupToken && (
-              <Link
-                to={`/t/${encodeURIComponent(booking.pickupToken)}`}
-                target="_blank"
-                id="open-driver-view-btn"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 px-3.5 py-2 text-xs font-bold text-gray-700 shadow-2xs dark:border-steel-700 dark:bg-steel-800 dark:text-gray-200 dark:hover:bg-steel-700 transition"
-              >
-                <span>📱 Open Driver View</span>
-                <svg className="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                  <polyline points="15 3 21 3 21 9" />
-                  <line x1="10" y1="14" x2="21" y2="3" />
-                </svg>
-              </Link>
-            )}
+          <div className="flex shrink-0 gap-2">
+            <button type="button" onClick={() => void handleCopyDriverLink()} className="rounded-lg border border-gray-300 px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50 dark:border-steel-700 dark:text-gray-200 dark:hover:bg-steel-800">
+              {driverLinkCopied ? "Copied" : "Copy link"}
+            </button>
+            <Link to={`/t/${encodeURIComponent(booking.pickupToken)}`} target="_blank" className="rounded-lg bg-loop-800 px-3 py-2 text-xs font-semibold text-white hover:bg-loop-700">Open driver view</Link>
           </div>
-        </div>
-      </div>
-
-      {/* ------------------------------------------------------------- */}
-      {/* 3.5. Two-Stage Anti-Bait-and-Switch Escrow Protection Card     */}
-      {/* ------------------------------------------------------------- */}
-      <TwoStageEscrowCard
-        totalPayable={totalPayable}
-        isWeightVerified={Boolean(verification && verification.status !== "pending") || Boolean(booking.loadRef)}
-        actualT={verification?.actualT || booking.tonnesT}
-        expectedT={booking.tonnesT}
-        isTippingApproved={verification?.status === "verified" && (!verification?.rejectedT || verification.rejectedT === 0)}
-        isContaminated={Boolean(verification?.rejectedT && verification.rejectedT > 0)}
-        penaltyDeductionRupees={
-          verification?.rejectedT && booking.tonnesT
-            ? Math.round((totalPayable * 0.7 * (verification.rejectedT / booking.tonnesT)))
-            : 0
-        }
-        onApproveQuality={async () => {
-          if (verification) {
-            await verifyLoadAction(verification.id, booking.tonnesT, 0, "Gate tipping inspection approved: 100% quality matches listing");
-          }
-        }}
-        onReportContamination={async (penaltyPct, reason) => {
-          if (verification) {
-            const rejectedT = Number(((booking.tonnesT * penaltyPct) / 100).toFixed(1));
-            const acceptedT = Math.max(0, Number((booking.tonnesT - rejectedT).toFixed(1)));
-            await verifyLoadAction(verification.id, acceptedT, rejectedT, `Contamination / Bait & Switch (${penaltyPct}%): ${reason}`);
-          }
-        }}
-        isReceiver={isReceiver}
-        disabled={actionBusy}
-      />
-
-      {/* ------------------------------------------------------------- */}
-      {/* 3.6. Statutory GST E-Way Bill & Delivery Challan Card (Rule 138)*/}
-      {/* ------------------------------------------------------------- */}
-      <EWayBillCard
-        bookingId={booking.id}
-        materialType={material?.type}
-        materialName={material?.name}
-        tonnes={booking.tonnesT}
-        totalAmountRupees={totalPayable}
-        vehicleNumber={carrierPlate || "DL 01 GL 4482"}
-        supplierName={project?.name || "Demolition Site"}
-        supplierAddress={project?.location || "Plot 42, Okhla Industrial Area, New Delhi - 110020"}
-        recipientName={receiverFacility?.name || "Receiving Facility"}
-        recipientAddress={receiverFacility?.location || "Gate 2, Sector 62, Noida - 201309"}
-      />
-
-      {/* ------------------------------------------------------------- */}
-      {/* 3.7. Official Municipal ESG Certificate & Cargo Insurance Card */}
-      {/* ------------------------------------------------------------- */}
-      <EsgInsuranceOrderCard
-        bookingId={booking.id}
-        totalOrderValue={totalPayable}
-        materialType={material?.type}
-        materialName={material?.name}
-        tonnes={booking.tonnesT}
-        vehicleNumber={carrierPlate || "DL 01 GL 4482"}
-        supplierName={project?.name || "Demolition Site"}
-        recipientName={receiverFacility?.name || "Receiving Facility"}
-      />
-
-      {/* ------------------------------------------------------------- */}
-      {/* 3.8. Rolling 48-Hour Delivery Window & Live Gate Queue Status */}
-      {/* ------------------------------------------------------------- */}
-      <RollingDeliveryWindowCard
-        baseDate={booking.createdAt}
-        isReceiver={isReceiver}
-        destinationYardName={receiverFacility?.name || "Receiving Facility (Gate 2)"}
-      />
-
+        </section>
+      )}
       {/* ------------------------------------------------------------- */}
       {/* 4. Contextual Actions (Appears ONLY when required by stage!)   */}
-      {/* ------------------------------------------------------------- */}
-      {/* Case A: Stage 4 — Provider Staging & Haulier Pickup Actions */}
-      {isPaid && !isDispatched && isProvider && (
-        <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-5 dark:border-blue-900/60 dark:bg-blue-950/30">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="rounded bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-900 uppercase">
-                  Provider Action Required
-                </span>
-                <span className="text-xs text-blue-800 font-semibold">Stage 4: Fulfilment</span>
-              </div>
-              <h4 className="font-archivo text-base font-bold text-blue-950 dark:text-blue-100 mt-1">
-                {!readyEvent
-                  ? "Stage Cargo for Haulier Pickup"
-                  : !pickedEvent
-                  ? "Confirm Haulier Cargo Pickup"
-                  : "Dispatch Load with Carrier Vehicle Details"}
-              </h4>
-              <p className="text-xs text-blue-800 dark:text-blue-300 mt-0.5">
-                {!readyEvent
-                  ? "Mark the 10.0 tonnes of material as ready and staged in the loading yard."
-                  : !pickedEvent
-                  ? "Confirm that the transport vehicle has arrived and loaded the consignment."
-                  : "Assign vehicle registration plate and dispatch manifest to authorize transport."}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              {!readyEvent && (
-                <button
-                  type="button"
-                  id="stage-cargo-btn"
-                  disabled={actionBusy}
-                  onClick={async () => {
-                    setActionBusy(true);
-                    try {
-                      await updateDeliveryAction(booking.id, "ready");
-                    } finally {
-                      setActionBusy(false);
-                    }
-                  }}
-                  className="rounded-xl bg-blue-800 hover:bg-blue-900 text-white px-4 py-2.5 text-xs font-bold shadow-xs transition"
-                >
-                  {actionBusy ? "Updating…" : "📦 Mark Staged for Pickup"}
-                </button>
-              )}
-
-              {readyEvent && !pickedEvent && (
-                <button
-                  type="button"
-                  id="confirm-pickup-btn"
-                  disabled={actionBusy}
-                  onClick={async () => {
-                    setActionBusy(true);
-                    try {
-                      await updateDeliveryAction(booking.id, "picked-up");
-                    } finally {
-                      setActionBusy(false);
-                    }
-                  }}
-                  className="rounded-xl bg-blue-800 hover:bg-blue-900 text-white px-4 py-2.5 text-xs font-bold shadow-xs transition"
-                >
-                  {actionBusy ? "Updating…" : "🚚 Confirm Haulier Pickup"}
-                </button>
-              )}
-
-              {pickedEvent && !isDispatched && (
-                <button
-                  type="button"
-                  id="open-dispatch-modal-btn"
-                  onClick={() => setShowDispatchModal(true)}
-                  className="rounded-xl bg-[#164b2d] hover:bg-[#123e25] text-white px-4 py-2.5 text-xs font-bold shadow-xs transition"
-                >
-                  📋 Dispatch Load &amp; Attach Manifest →
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Priority 1 Stage 3: 1-Snap Weighbridge Delivery & Auto-Settlement */}
-      {!isVerified && (
-        <div className="mb-4">
-          <OneSnapWeighbridgeCard
-            booking={booking}
-            pricePerT={unitPrice}
-          />
-        </div>
-      )}
-
       {/* Case B: Stage 4 — Receiver Verification (When Dispatched) */}
       {isDispatched && !isVerified && isReceiver && (
         <div className="rounded-2xl border border-emerald-300 bg-emerald-50/70 p-5 dark:border-emerald-900/60 dark:bg-emerald-950/30">
@@ -1175,25 +1009,6 @@ export default function OrderDedicatedDetails({
         </div>
       )}
 
-      {/* Free Automated WhatsApp Dispatch & Live Simulator Modal */}
-      {booking.pickupToken && (
-        <WhatsAppSimulatorModal
-          isOpen={showWhatsAppModal}
-          onClose={() => setShowWhatsAppModal(false)}
-          payload={{
-            bookingId: booking.id,
-            materialName: material?.name || "Salvaged Material",
-            quantityTonnes: booking.tonnesT || 10,
-            pickupLocation: project?.location || "Demolition Site, Okhla",
-            dropLocation: receiverFacility?.location || "Receiving Facility, Noida",
-            pickupToken: booking.pickupToken,
-            magicLinkUrl: `${window.location.origin}/t/${encodeURIComponent(booking.pickupToken)}`,
-            dharamKantaStation: "Shree Ganesh Dharam Kanta, Sector 62, Noida",
-            curfewStatusText: "Delhi Night Window (11:00 PM – 06:30 AM)",
-            eccTaxPaidText: "₹1,400 (Paid by GreenLoop Escrow)",
-          }}
-        />
-      )}
     </div>
   );
 }

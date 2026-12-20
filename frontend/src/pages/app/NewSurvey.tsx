@@ -70,11 +70,12 @@ interface PassportCreateResponse {
 }
 
 interface PassportPricingResponse extends PassportPricing {
-  marketData: {
+  marketData?: {
     status: string;
     query: string | null;
     retrievedAt: string;
     reason: string | null;
+    sources?: Array<{ title: string; url: string }>;
   };
 }
 
@@ -94,7 +95,7 @@ const LOCAL_CATEGORY_FALLBACKS: Record<string, string> = {
   concrete: "/landing/assets/concrete-product.webp",
   bricks: "/images/site/brick-stack.jpg",
   solar: "/images/site/yard-wide.jpg",
-  plastics: "/landing/assets/plastic-product.webp",
+  plastics: "/landing/assets/plastic-tanks.webp",
   other: "/images/site/sorting-facility.jpg",
 };
 
@@ -178,8 +179,8 @@ const DISPLAY_CATEGORIES: DisplayCategoryOption[] = [
     key: "plastics",
     title: "Plastics & Storage Tanks",
     subtitle: "HDPE water tanks, uPVC pipes, polymer drums & regrind",
-    imageSrc: "https://images.unsplash.com/photo-1584982751601-97dcc096659c?w=800",
-    fallbackSrc: "https://images.unsplash.com/photo-1587293852726-70cdb56c2866?w=800",
+    imageSrc: "/landing/assets/plastic-tanks.webp",
+    fallbackSrc: "/landing/assets/plastic-tanks.webp",
     icon: (
       <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" />
@@ -309,7 +310,7 @@ export default function NewSurvey() {
   const [photos, setPhotos] = useState<Evidence[]>([]);
   const [uploading, setUploading] = useState<boolean>(false);
   const [isAnalyzingPhoto, setIsAnalyzingPhoto] = useState<boolean>(false);
-  const [photoValidationStatus, setPhotoValidationStatus] = useState<"idle" | "analyzing" | "valid" | "mismatch">("idle");
+  const [photoValidationStatus, setPhotoValidationStatus] = useState<"idle" | "analyzing" | "valid" | "mismatch" | "unavailable">("idle");
   const [photoMismatchWarning, setPhotoMismatchWarning] = useState<string | null>(null);
   const [detectedPhotoMaterial, setDetectedPhotoMaterial] = useState<string | null>(null);
   const [detectedPhotoCategory, setDetectedPhotoCategory] = useState<string | null>(null);
@@ -869,6 +870,11 @@ export default function NewSurvey() {
         setSectionType(result.vision?.detectedSection || nextSchema.subtypes[0] || "");
         setPhotoValidationStatus("valid");
         setPhotoMismatchWarning(null);
+      } else if (!result.vision) {
+        setPhotoValidationStatus("unavailable");
+        setPhotoMismatchWarning(
+          "AI photo verification is unavailable right now. This photo has not been verified; retry the analysis or continue with manual review."
+        );
       } else if (isMismatch) {
         setPhotoValidationStatus("mismatch");
         setPhotoMismatchWarning(
@@ -904,10 +910,10 @@ export default function NewSurvey() {
       }
     } catch (err) {
       console.warn("AI photo analysis error:", err);
-      // Strictly do NOT mark valid when verification cannot confirm the photo
-      setPhotoValidationStatus("mismatch");
+      // A service failure must not be presented as a photo mismatch or a verified photo.
+      setPhotoValidationStatus("unavailable");
       setPhotoMismatchWarning(
-        "AI could not verify this photograph as a valid construction material. Please upload a clear, real photo of your selected material."
+        "AI photo verification is unavailable right now. This photo has not been verified; retry the analysis or continue with manual review."
       );
     } finally {
       setIsAnalyzingPhoto(false);
@@ -916,8 +922,6 @@ export default function NewSurvey() {
 
   const handleSwitchCategoryToDetected = (detectedCat: string) => {
     handleSelectCategory(detectedCat);
-    setPhotoValidationStatus("valid");
-    setPhotoMismatchWarning(null);
     if (analysisFiles.length > 0) {
       validatePhotosWithAI(analysisFiles, detectedCat);
     }
@@ -1008,6 +1012,12 @@ export default function NewSurvey() {
     if (!passportAnalysis) {
       await validatePhotosWithAI(analysisFiles);
     }
+  };
+
+  const handleContinueWithManualReview = () => {
+    if (photos.length === 0) return;
+    setPassportAnalysisError("");
+    setCurrentStage(5);
   };
 
   // Category Switching with Invalidation
@@ -1260,6 +1270,8 @@ export default function NewSurvey() {
       setIsSubmitting(false);
     }
   };
+
+  const hasLivePricing = pricingResult?.marketData?.status === "external_quotes" || pricingResult?.marketBenchmark?.status === "external_quotes";
 
   return (
     <div className="min-h-screen pb-24">
@@ -2152,6 +2164,33 @@ export default function NewSurvey() {
             </div>
           )}
 
+          {photoValidationStatus === "unavailable" && (
+            <div role="status" className="flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="font-bold text-sm">Photo not verified</p>
+                <p className="mt-1 leading-relaxed">{photoMismatchWarning}</p>
+              </div>
+              <div className="flex shrink-0 flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void validatePhotosWithAI(analysisFiles)}
+                  disabled={isAnalyzingPhoto || analysisFiles.length === 0}
+                  className="rounded-xl border border-amber-400 bg-white px-3.5 py-2 font-bold text-amber-900 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-amber-700 dark:bg-[#211b10] dark:text-amber-100"
+                >
+                  {isAnalyzingPhoto ? "Analyzing…" : "Retry photo analysis"}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleContinueWithManualReview}
+                  disabled={uploading || photos.length === 0}
+                  className="rounded-xl bg-[#144a2b] px-3.5 py-2 font-bold text-white transition hover:bg-[#103a22] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Continue with manual review
+                </button>
+              </div>
+            </div>
+          )}
+
           {photoValidationStatus === "valid" && passportAnalysis?.vision && (
             <div className="rounded-2xl border border-emerald-300 bg-[#f4faf5] p-3.5 text-xs text-emerald-900 dark:border-emerald-800 dark:bg-[#13281c] dark:text-emerald-200">
               <div className="flex items-center gap-2 font-bold text-sm text-[#144a2b] dark:text-emerald-300">
@@ -2795,7 +2834,7 @@ export default function NewSurvey() {
 
                           {q.aiSuggestedOption && (
                             <div className="inline-flex items-center gap-1.5 rounded-full border border-[#86efac] bg-[#f0fdf4] px-3 py-0.5 text-[11px] font-semibold text-[#15803d] shrink-0 dark:border-emerald-800 dark:bg-[#1b3824] dark:text-emerald-300">
-                              <span>✨ AI Suggested:</span>
+                              <span>{passportAnalysis?.vision ? "AI Suggested:" : "Suggested:"}</span>
                               <span className="font-bold">{q.aiSuggestedOption}</span>
                             </div>
                           )}
@@ -3775,13 +3814,13 @@ export default function NewSurvey() {
                   <path d="M6 20v-4" />
                 </svg>
                 <span className="font-archivo text-sm font-bold text-gray-900 dark:text-white">
-                  Real Market Pricing Intelligence
+                  {hasLivePricing ? "Live Market Pricing Intelligence" : "Indicative Market Estimate"}
                 </span>
               </div>
               <span className="rounded-full bg-[#dff3e5] px-3 py-0.5 text-xs font-bold text-[#144a2b] dark:bg-[#1b3824] dark:text-emerald-300">
-                {pricingResult?.marketBenchmark?.confidence
+                {pricingResult?.marketBenchmark?.confidence && hasLivePricing
                   ? `${Math.round(pricingResult.marketBenchmark.confidence * 100)}% market confidence`
-                  : "90% market confidence"}
+                  : hasLivePricing ? "Live sources found" : "Live quotes unavailable"}
               </span>
             </div>
 
@@ -3791,12 +3830,18 @@ export default function NewSurvey() {
               </div>
             )}
 
+            {!hasLivePricing && pricingResult && (
+              <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-[11px] leading-relaxed text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                Live market sources are unavailable. Treat this as an estimate, not a real-time quote. {pricingResult.marketData?.reason || pricingResult.marketBenchmark?.source || "The current value is an estimate."}
+              </div>
+            )}
+
             {/* 4 Spacious Columns Across Full Width (Market Benchmark, AI Price, Your Price, Commercial Rationale) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-1">
               {/* Box 1: Market Benchmark */}
               <div className="rounded-2xl border border-steel-200 bg-white p-4 dark:border-steel-700 dark:bg-[#15231a] flex flex-col justify-between shadow-2xs">
                 <div>
-                  <p className="text-[10px] font-bold text-steel-500 uppercase tracking-wider">Market Benchmark</p>
+                  <p className="text-[10px] font-bold text-steel-500 uppercase tracking-wider">{hasLivePricing ? "Market Benchmark" : "Indicative Benchmark"}</p>
                   <p className="font-archivo text-base font-bold text-gray-900 dark:text-white mt-1.5 leading-snug">
                     {pricingResult?.marketBenchmark?.min != null && pricingResult?.marketBenchmark?.max != null ? (
                       <>
@@ -3805,15 +3850,19 @@ export default function NewSurvey() {
                       </>
                     ) : (
                       <>
-                        ₹38,000 –<br />
-                        ₹45,000/tonne
+                        {pricingResult ? "Price unavailable" : "Checking regional estimate…"}
                       </>
                     )}
                   </p>
                 </div>
                 <p className="text-[10px] text-steel-400 mt-3 leading-normal">
-                  {pricingResult?.marketBenchmark?.source || "North India Scrap Mandi & Reclaimed Salvage Benchmarks"}
+                  {pricingResult?.marketBenchmark?.source || "Waiting for a pricing result."}
                 </p>
+                {pricingResult?.marketBenchmark?.sources?.map((source) => (
+                  <a key={source.url} href={source.url} target="_blank" rel="noreferrer" className="mt-1 block text-[10px] font-semibold text-emerald-700 underline underline-offset-2 hover:text-emerald-900 dark:text-emerald-300">
+                    {source.title}
+                  </a>
+                ))}
               </div>
 
               {/* Box 2: AI Suggested Price */}
@@ -3821,10 +3870,10 @@ export default function NewSurvey() {
                 <div>
                   <div className="flex items-center justify-between gap-1.5">
                     <p className="text-[10px] font-bold text-[#164b2d] uppercase tracking-wider dark:text-emerald-300">
-                      AI Suggested Price
+                      {hasLivePricing ? "AI Suggested Price" : "Indicative Asking Price"}
                     </p>
                     <span className="text-[9px] font-bold text-emerald-800 bg-emerald-200/70 rounded-full px-2 py-0.5 shrink-0">
-                      Recommended
+                      {hasLivePricing ? "Recommended" : "Estimate"}
                     </span>
                   </div>
                   <p className="font-archivo text-base font-bold text-[#144a2b] dark:text-emerald-300 mt-1.5 leading-snug">
@@ -3864,7 +3913,7 @@ export default function NewSurvey() {
                     <span>Commercial Pricing Rationale</span>
                   </p>
                   <p className="text-[11px] text-gray-600 dark:text-gray-300 leading-relaxed mt-1">
-                    {pricingResult?.aiSuggestedPrice?.rationale || "Base scrap value in Kanti Nagar Extension, Shahdara, Delhi is ₹38,500/t. In Good (clean, reusable) condition, this asset is immediately reusable without remelting, justifying a ₹4,000/t circular reuse premium over melting scrap while saving buyers 30% versus new material."}
+                    {pricingResult?.aiSuggestedPrice?.rationale || pricingResult?.marketData?.reason || "Pricing estimate is being prepared for this material and location."}
                   </p>
                 </div>
               </div>

@@ -104,7 +104,7 @@ export function getMaterialCoverImage(
     return "https://images.unsplash.com/photo-1508514177221-188b1cf16e9d?w=800";
   }
   if (cat.includes("plastic") || name.includes("tank") || name.includes("hdpe") || name.includes("plastic")) {
-    return "https://images.unsplash.com/photo-1584982751601-97dcc096659c?w=800";
+    return "/landing/assets/plastic-tanks.webp";
   }
   if (cat.includes("tile") || name.includes("tile") || cat.includes("brick") || name.includes("brick")) {
     return "/images/site/brick-stack.jpg";
