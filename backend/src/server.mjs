@@ -1,5 +1,9 @@
 import { createBackend } from "./app.mjs";
+import { migratePostgres } from "../scripts/migrate-postgres.mjs";
 
+if (process.env.DATABASE_PROVIDER === "postgres" || process.env.SUPABASE_DB_URL) {
+  await migratePostgres();
+}
 const server = createBackend();
 // Fail startup on bad credentials/missing migrations rather than serving an
 // apparently healthy deployment that cannot persist data. Never fall back silently.
@@ -26,7 +30,8 @@ process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
 
 const port = Number(process.env.PORT ?? 3001);
-const host = process.env.HOST ?? "127.0.0.1";
+// const host = process.env.HOST ?? "127.0.0.1";
+const host = process.env.HOST ?? "0.0.0.0";
 
 function startListening(retries = 5, delay = 500) {
   server.listen(port, host, () => {
